@@ -2,28 +2,19 @@
 //  CompanionResponseOverlay.swift
 //  leanring-buddy
 //
-//  Cursor-following overlay that displays streaming AI response text.
+//  Cursor-following overlay that displays Clicky’s replies.
 //  Uses a non-activating NSPanel so it floats above all apps without
 //  stealing focus, and repositions itself near the mouse cursor each frame.
 //
 
 import AppKit
-import Combine
 import SwiftUI
-
-// MARK: - View Model
-
-@MainActor
-final class CompanionResponseOverlayViewModel: ObservableObject {
-    @Published var streamingResponseText: String = ""
-    @Published var isShowingResponse: Bool = false
-}
 
 // MARK: - Overlay Manager
 
 @MainActor
 final class CompanionResponseOverlayManager {
-    private let overlayViewModel = CompanionResponseOverlayViewModel()
+    private var hostingView: NSHostingView<CompanionResponseOverlayView>?
     private var overlayPanel: NSPanel?
     private var cursorTrackingTimer: Timer?
     private var autoHideWorkItem: DispatchWorkItem?
@@ -35,40 +26,30 @@ final class CompanionResponseOverlayManager {
     /// Maximum width of the overlay panel.
     private let overlayMaxWidth: CGFloat = 340
 
-    func showOverlayAndBeginStreaming() {
+    func showResponse(_ text: String) {
         autoHideWorkItem?.cancel()
-        autoHideWorkItem = nil
-
-        overlayViewModel.streamingResponseText = ""
-        overlayViewModel.isShowingResponse = true
         createOverlayPanelIfNeeded()
-        startCursorTracking()
-        overlayPanel?.alphaValue = 1
-        overlayPanel?.orderFrontRegardless()
-    }
-
-    func updateStreamingText(_ accumulatedText: String) {
-        overlayViewModel.streamingResponseText = accumulatedText
+        hostingView?.rootView = CompanionResponseOverlayView(responseText: text)
         resizePanelToFitContent()
-    }
+        repositionPanelNearCursor()
+        if cursorTrackingTimer == nil {
+            startCursorTracking()
+        }
+        overlayPanel?.orderFrontRegardless()
 
-    func finishStreaming() {
-        // Keep the response visible for a few seconds after streaming ends,
-        // then fade out so the user has time to read the last chunk.
         let hideWork = DispatchWorkItem { [weak self] in
-            self?.fadeOutAndHide()
+            self?.hideOverlay()
         }
         autoHideWorkItem = hideWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: hideWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: hideWork)
     }
 
     func hideOverlay() {
         autoHideWorkItem?.cancel()
         autoHideWorkItem = nil
         stopCursorTracking()
-        overlayViewModel.isShowingResponse = false
-        overlayViewModel.streamingResponseText = ""
         overlayPanel?.orderOut(nil)
+        hostingView?.rootView = CompanionResponseOverlayView(responseText: "")
     }
 
     // MARK: - Private
@@ -93,13 +74,11 @@ final class CompanionResponseOverlayManager {
         responseOverlayPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         responseOverlayPanel.isExcludedFromWindowsMenu = true
 
-        let hostingView = NSHostingView(
-            rootView: CompanionResponseOverlayView(viewModel: overlayViewModel)
-                .frame(maxWidth: overlayMaxWidth)
-        )
+        let hostingView = NSHostingView(rootView: CompanionResponseOverlayView(responseText: ""))
         hostingView.frame = initialFrame
         responseOverlayPanel.contentView = hostingView
 
+        self.hostingView = hostingView
         overlayPanel = responseOverlayPanel
     }
 
@@ -155,6 +134,7 @@ final class CompanionResponseOverlayManager {
     private func resizePanelToFitContent() {
         guard let overlayPanel, let contentView = overlayPanel.contentView else { return }
 
+        contentView.layoutSubtreeIfNeeded()
         let fittingSize = contentView.fittingSize
         let newWidth = min(fittingSize.width, overlayMaxWidth)
         let newHeight = fittingSize.height
@@ -170,19 +150,6 @@ final class CompanionResponseOverlayManager {
         contentView.frame = NSRect(origin: .zero, size: frame.size)
     }
 
-    private func fadeOutAndHide() {
-        guard let overlayPanel else { return }
-
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.4
-            overlayPanel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                self?.hideOverlay()
-            }
-        })
-    }
-
     private func screenContainingPoint(_ point: CGPoint) -> NSScreen? {
         NSScreen.screens.first { $0.frame.contains(point) }
     }
@@ -191,14 +158,15 @@ final class CompanionResponseOverlayManager {
 // MARK: - SwiftUI View
 
 private struct CompanionResponseOverlayView: View {
-    @ObservedObject var viewModel: CompanionResponseOverlayViewModel
+    let responseText: String
 
     var body: some View {
-        if viewModel.isShowingResponse {
-            Text(viewModel.streamingResponseText.isEmpty ? "..." : viewModel.streamingResponseText)
+        if !responseText.isEmpty {
+            Text(responseText)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundColor(DS.Colors.textPrimary)
                 .lineSpacing(3)
+                .lineLimit(6)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 300, alignment: .leading)
                 .padding(.horizontal, 14)

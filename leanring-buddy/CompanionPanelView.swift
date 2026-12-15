@@ -31,6 +31,12 @@ struct CompanionPanelView: View {
 
                 modelPickerRow
                     .padding(.horizontal, 16)
+
+                if let latestResponse = companionManager.latestResponse {
+                    latestResponseSection(latestResponse)
+                        .padding(.top, 12)
+                        .padding(.horizontal, 16)
+                }
             }
 
             if !companionManager.allPermissionsGranted {
@@ -79,6 +85,21 @@ struct CompanionPanelView: View {
         }
         .frame(width: 320)
         .background(panelBackground)
+    }
+
+    private func latestResponseSection(_ response: String) -> some View {
+        let reply = Text(response)
+            .font(.system(size: 13))
+            .foregroundColor(DS.Colors.textPrimary)
+            .textSelection(.enabled)
+
+        return ViewThatFits(in: .vertical) {
+            reply.fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                reply.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: 170, alignment: .topLeading)
     }
 
     // MARK: - Header

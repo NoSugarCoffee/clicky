@@ -600,7 +600,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         resetSessionState()
 
         guard shouldSubmitFinalDraft else { return }
-        guard !finalTranscriptText.isEmpty else { return }
+        guard !finalTranscriptText.isEmpty else {
+            lastErrorMessage = "Clicky didn’t catch any speech. Hold Control+Option while you talk."
+            return
+        }
 
         currentDraftCallbacks?.submitDraftText(finalDraftText)
     }
