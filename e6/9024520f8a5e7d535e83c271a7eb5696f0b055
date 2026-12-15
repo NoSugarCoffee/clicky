@@ -1,0 +1,26 @@
+leanring-buddy/BuddyDictationManager.swift
+  s_3f0e6efe59e8c7::t_b612554412ef13 603-606
+leanring-buddy/CompanionResponseOverlay.swift
+  s_3f0e6efe59e8c7::t_0198835dddb5ff 17,32,52,77,81,137,161,164-165
+  s_3f0e6efe59e8c7::t_b612554412ef13 5,29,34-38,41,44,169
+leanring-buddy/CompanionManager.swift
+  s_3f0e6efe59e8c7::t_b612554412ef13 28,69,94,181-184,296-297,504,589-593,716,726-727,732,735
+leanring-buddy/CompanionPanelView.swift
+  s_3f0e6efe59e8c7::t_b612554412ef13 34-39,90-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "e69024520f8a5e7d535e83c271a7eb5696f0b055",
+  "prompts": {},
+  "sessions": {
+    "s_3f0e6efe59e8c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277be-f522-7b63-81a3-901c0e307b61",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
