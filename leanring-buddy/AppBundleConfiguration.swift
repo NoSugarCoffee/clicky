@@ -8,6 +8,10 @@
 import Foundation
 
 enum AppBundleConfiguration {
+    static let workerBaseURL = stringValue(forKey: "WorkerBaseURL")
+        .flatMap(URL.init(string:))
+        ?? URL(string: "https://your-worker-name.your-subdomain.workers.dev")!
+
     static func stringValue(forKey key: String) -> String? {
         if let value = Bundle.main.object(forInfoDictionaryKey: key) as? String {
             let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)

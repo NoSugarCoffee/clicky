@@ -1,14 +1,14 @@
 //
-//  OpenAIAudioTranscriptionProvider.swift
+//  BufferedAudioTranscriptionProvider.swift
 //  leanring-buddy
 //
-//  AI transcription provider backed by OpenAI's audio transcription API.
+//  Records a push-to-talk turn and uploads it for transcription on release.
 //
 
 import AVFoundation
 import Foundation
 
-struct OpenAIAudioTranscriptionProviderError: LocalizedError {
+struct BufferedAudioTranscriptionProviderError: LocalizedError {
     let message: String
 
     var errorDescription: String? {
@@ -16,16 +16,21 @@ struct OpenAIAudioTranscriptionProviderError: LocalizedError {
     }
 }
 
-final class OpenAIAudioTranscriptionProvider: BuddyTranscriptionProvider {
+final class BufferedAudioTranscriptionProvider: BuddyTranscriptionProvider {
     private let apiKey = AppBundleConfiguration.stringValue(forKey: "OpenAIAPIKey")
     private let modelName = AppBundleConfiguration.stringValue(forKey: "OpenAITranscriptionModel")
         ?? "gpt-4o-transcribe"
 
-    let displayName = "OpenAI"
+    private let proxyURL: URL?
+    var displayName: String { proxyURL == nil ? "OpenAI" : "OpenRouter" }
     let requiresSpeechRecognitionPermission = false
 
+    init(proxyURL: URL? = nil) {
+        self.proxyURL = proxyURL
+    }
+
     var isConfigured: Bool {
-        apiKey != nil
+        proxyURL != nil || apiKey != nil
     }
 
     var unavailableExplanation: String? {
@@ -39,14 +44,15 @@ final class OpenAIAudioTranscriptionProvider: BuddyTranscriptionProvider {
         onFinalTranscriptReady: @escaping (String) -> Void,
         onError: @escaping (Error) -> Void
     ) async throws -> any BuddyStreamingTranscriptionSession {
-        guard let apiKey else {
-            throw OpenAIAudioTranscriptionProviderError(
+        guard isConfigured else {
+            throw BufferedAudioTranscriptionProviderError(
                 message: unavailableExplanation ?? "OpenAI transcription is not configured."
             )
         }
 
-        return OpenAIAudioTranscriptionSession(
-            apiKey: apiKey,
+        return BufferedAudioTranscriptionSession(
+            apiKey: proxyURL == nil ? apiKey : nil,
+            proxyURL: proxyURL,
             modelName: modelName,
             keyterms: keyterms,
             onTranscriptUpdate: onTranscriptUpdate,
@@ -56,8 +62,8 @@ final class OpenAIAudioTranscriptionProvider: BuddyTranscriptionProvider {
     }
 }
 
-private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscriptionSession {
-    let finalTranscriptFallbackDelaySeconds: TimeInterval = 8.0
+private final class BufferedAudioTranscriptionSession: BuddyStreamingTranscriptionSession {
+    var finalTranscriptFallbackDelaySeconds: TimeInterval { proxyURL == nil ? 8 : 15 }
 
     private struct TranscriptionResponse: Decodable {
         let text: String
@@ -66,14 +72,15 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
     private static let transcriptionURL = URL(string: "https://api.openai.com/v1/audio/transcriptions")!
     private static let targetSampleRate = 16_000
 
-    private let apiKey: String
+    private let apiKey: String?
+    private let proxyURL: URL?
     private let modelName: String
     private let keyterms: [String]
     private let onTranscriptUpdate: (String) -> Void
     private let onFinalTranscriptReady: (String) -> Void
     private let onError: (Error) -> Void
 
-    private let stateQueue = DispatchQueue(label: "com.learningbuddy.openai.transcription")
+    private let stateQueue = DispatchQueue(label: "com.learningbuddy.buffered-transcription")
     private let audioPCM16Converter = BuddyPCM16AudioConverter(
         targetSampleRate: Double(targetSampleRate)
     )
@@ -86,7 +93,8 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
     private var transcriptionUploadTask: Task<Void, Never>?
 
     init(
-        apiKey: String,
+        apiKey: String?,
+        proxyURL: URL?,
         modelName: String,
         keyterms: [String],
         onTranscriptUpdate: @escaping (String) -> Void,
@@ -94,6 +102,7 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
         onError: @escaping (Error) -> Void
     ) {
         self.apiKey = apiKey
+        self.proxyURL = proxyURL
         self.modelName = modelName
         self.keyterms = keyterms
         self.onTranscriptUpdate = onTranscriptUpdate
@@ -101,9 +110,9 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
         self.onError = onError
 
         let urlSessionConfiguration = URLSessionConfiguration.default
-        urlSessionConfiguration.timeoutIntervalForRequest = 45
-        urlSessionConfiguration.timeoutIntervalForResource = 90
-        urlSessionConfiguration.waitsForConnectivity = true
+        urlSessionConfiguration.timeoutIntervalForRequest = proxyURL == nil ? 45 : 12
+        urlSessionConfiguration.timeoutIntervalForResource = proxyURL == nil ? 90 : 12
+        urlSessionConfiguration.waitsForConnectivity = proxyURL == nil
         self.urlSession = URLSession(configuration: urlSessionConfiguration)
     }
 
@@ -135,10 +144,9 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
         stateQueue.async {
             self.isCancelled = true
             self.bufferedPCM16AudioData.removeAll(keepingCapacity: false)
+            self.transcriptionUploadTask?.cancel()
+            self.urlSession.invalidateAndCancel()
         }
-
-        transcriptionUploadTask?.cancel()
-        urlSession.invalidateAndCancel()
     }
 
     private func transcribeBufferedAudio(_ bufferedPCM16AudioData: Data) async {
@@ -169,36 +177,36 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
             deliverFinalTranscript(transcriptText)
         } catch {
             guard !stateQueue.sync(execute: { isCancelled }) else { return }
-            print("[OpenAI Transcription] ❌ Upload failed (audio size: \(wavAudioData.count) bytes): \(error.localizedDescription)")
+            print("[Transcription] ❌ Upload failed (audio size: \(wavAudioData.count) bytes): \(error.localizedDescription)")
             onError(error)
         }
     }
 
     private func requestTranscription(for wavAudioData: Data) async throws -> String {
-        let multipartBoundary = "Boundary-\(UUID().uuidString)"
-        var request = URLRequest(url: Self.transcriptionURL)
+        var request = URLRequest(url: proxyURL ?? Self.transcriptionURL)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("multipart/form-data; boundary=\(multipartBoundary)", forHTTPHeaderField: "Content-Type")
-
-        let requestBodyData = makeMultipartRequestBody(
-            boundary: multipartBoundary,
-            wavAudioData: wavAudioData
-        )
-        request.httpBody = requestBodyData
+        if proxyURL != nil {
+            request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+            request.httpBody = wavAudioData
+        } else if let apiKey {
+            let multipartBoundary = "Boundary-\(UUID().uuidString)"
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            request.setValue("multipart/form-data; boundary=\(multipartBoundary)", forHTTPHeaderField: "Content-Type")
+            request.httpBody = makeMultipartRequestBody(boundary: multipartBoundary, wavAudioData: wavAudioData)
+        }
 
         let (responseData, response) = try await urlSession.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw OpenAIAudioTranscriptionProviderError(
-                message: "OpenAI transcription returned an invalid response."
+            throw BufferedAudioTranscriptionProviderError(
+                message: "Transcription returned an invalid response."
             )
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
             let responseText = String(data: responseData, encoding: .utf8) ?? "Unknown error"
-            throw OpenAIAudioTranscriptionProviderError(
-                message: "OpenAI transcription failed: \(responseText)"
+            throw BufferedAudioTranscriptionProviderError(
+                message: "Transcription failed (HTTP \(httpResponse.statusCode)): \(responseText)"
             )
         }
 
@@ -212,12 +220,12 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
         let responseText = String(data: responseData, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        if !responseText.isEmpty {
+        if proxyURL == nil, !responseText.isEmpty {
             return responseText
         }
 
-        throw OpenAIAudioTranscriptionProviderError(
-            message: "OpenAI transcription returned an empty transcript."
+        throw BufferedAudioTranscriptionProviderError(
+            message: "Transcription returned an invalid transcript."
         )
     }
 
@@ -282,7 +290,7 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
     }
 
     deinit {
-        cancel()
+        urlSession.invalidateAndCancel()
     }
 }
 

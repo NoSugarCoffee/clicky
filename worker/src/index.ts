@@ -9,7 +9,10 @@
  *   POST /tts   → ElevenLabs TTS API
  */
 
-interface Env {
+import { openRouterChat, openRouterSpeech, openRouterTranscription } from "./openrouter";
+import type { OpenRouterConfig } from "./openrouter";
+
+interface Env extends OpenRouterConfig {
   ANTHROPIC_API_KEY: string;
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_VOICE_ID: string;
@@ -24,13 +27,25 @@ export default {
       return new Response("Method not allowed", { status: 405 });
     }
 
+    const openRouterKey = env.OPENROUTER_API_KEY?.trim();
     try {
       if (url.pathname === "/chat") {
-        return await handleChat(request, env);
+        return openRouterKey
+          ? await openRouterChat(request, openRouterKey)
+          : await handleChat(request, env);
       }
 
       if (url.pathname === "/tts") {
-        return await handleTTS(request, env);
+        return openRouterKey
+          ? await openRouterSpeech(request, openRouterKey, env)
+          : await handleTTS(request, env);
+      }
+
+      if (url.pathname === "/transcribe") {
+        if (!openRouterKey) {
+          return Response.json({ error: "Set OPENROUTER_API_KEY in the Worker." }, { status: 503 });
+        }
+        return await openRouterTranscription(request, openRouterKey, env);
       }
 
       if (url.pathname === "/transcribe-token") {

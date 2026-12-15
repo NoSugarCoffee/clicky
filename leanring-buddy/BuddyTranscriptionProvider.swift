@@ -33,6 +33,7 @@ enum BuddyTranscriptionProviderFactory {
     private enum PreferredProvider: String {
         case assemblyAI = "assemblyai"
         case openAI = "openai"
+        case openRouter = "openrouter"
         case appleSpeech = "apple"
     }
 
@@ -48,8 +49,14 @@ enum BuddyTranscriptionProviderFactory {
             .lowercased()
         let preferredProvider = preferredProviderRawValue.flatMap(PreferredProvider.init(rawValue:))
 
+        if preferredProvider == .openRouter {
+            return BufferedAudioTranscriptionProvider(
+                proxyURL: AppBundleConfiguration.workerBaseURL.appendingPathComponent("transcribe")
+            )
+        }
+
         let assemblyAIProvider = AssemblyAIStreamingTranscriptionProvider()
-        let openAIProvider = OpenAIAudioTranscriptionProvider()
+        let openAIProvider = BufferedAudioTranscriptionProvider()
 
         if preferredProvider == .appleSpeech {
             return AppleSpeechTranscriptionProvider()
