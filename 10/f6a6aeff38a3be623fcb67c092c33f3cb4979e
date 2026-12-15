@@ -1,0 +1,37 @@
+leanring-buddy/BufferedAudioTranscriptionProvider.swift
+  s_3f0e6efe59e8c7::t_a927eebefb0616 2,11,19,24-25,28-31,33,47-48,53-55,65-66,75-76,96-97,105,113-115,147-148,180,186,188-196,201-202,208-209,223,227-228,293
+leanring-buddy/BuddyTranscriptionProvider.swift
+  s_3f0e6efe59e8c7::t_a927eebefb0616 36,52-57,59
+worker/src/index.ts
+  s_3f0e6efe59e8c7::t_bc8f5674fc8505 12-15,30,33-35,39-48
+AGENTS.md
+  s_3f0e6efe59e8c7::t_ad1aeb6176a521 18,32-34,37,66,78
+README.md
+  s_3f0e6efe59e8c7::t_ad1aeb6176a521 33-43,112,115,124,126,152,166
+leanring-buddy/Info.plist
+  s_3f0e6efe59e8c7::t_ad1aeb6176a521 11-17
+worker/src/openrouter.ts
+  s_3f0e6efe59e8c7::t_bc8f5674fc8505 1-89
+leanring-buddy/CompanionManager.swift
+  s_3f0e6efe59e8c7::t_bc8f5674fc8505 73,76,80
+leanring-buddy/AppBundleConfiguration.swift
+  s_3f0e6efe59e8c7::t_a927eebefb0616 11-14
+leanring-buddy/AssemblyAIStreamingTranscriptionProvider.swift
+  s_3f0e6efe59e8c7::t_a927eebefb0616 22,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "10f6a6aeff38a3be623fcb67c092c33f3cb4979e",
+  "prompts": {},
+  "sessions": {
+    "s_3f0e6efe59e8c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277be-f522-7b63-81a3-901c0e307b61",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
