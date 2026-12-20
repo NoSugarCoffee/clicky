@@ -1,0 +1,19 @@
+docs/superpowers/specs/2026-12-20-screen-drawing-design.md
+  s_486ac9b43e9dfe::t_173ba3f1940f9f 1-239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "4ddc67c47e10e351d52e9a312071f1c78087914c",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
