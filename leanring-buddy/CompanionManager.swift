@@ -503,6 +503,10 @@ final class CompanionManager: ObservableObject {
             elevenLabsTTSClient.stopPlayback()
             responseOverlayManager.hideOverlay()
             clearDetectedElementLocation()
+            // The cancelled response task no longer resets the state itself, and
+            // the dictation observer leaves .responding alone, so without this
+            // the listening waveform would not appear for the new utterance.
+            voiceState = .idle
 
             // Dismiss the onboarding prompt if it's showing
             if showOnboardingPrompt {
@@ -715,10 +719,13 @@ final class CompanionManager: ObservableObject {
                 if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     showResponse(spokenText)
                     do {
-                        try await elevenLabsTTSClient.speakText(spokenText)
-                        // speakText returns after player.play() — audio is now playing
-                        voiceState = .responding
+                        elevenLabsTTSClient.enqueueSpeechSegment(text: spokenText, onPlaybackStarted: { [weak self] in
+                            self?.voiceState = .responding
+                        })
+                        elevenLabsTTSClient.finishEnqueueingSpeechSegments()
+                        try await elevenLabsTTSClient.waitUntilSpeechQueueFinishes()
                     } catch {
+                        guard !Task.isCancelled else { return }
                         ClickyAnalytics.trackTTSError(error: error.localizedDescription)
                         print("⚠️ ElevenLabs TTS error: \(error)")
                         speakCreditsErrorFallback()

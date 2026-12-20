@@ -24,6 +24,7 @@ let package = Package(
             path: "leanring-buddy",
             sources: [
                 "ExplanationSegment.swift",
+                "OrderedSpeechQueue.swift",
             ],
             swiftSettings: appSwiftSettings
         ),
@@ -34,6 +35,7 @@ let package = Package(
             exclude: ["leanring_buddyTests.swift"],
             sources: [
                 "ExplanationSegmentTests.swift",
+                "OrderedSpeechQueueTests.swift",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
