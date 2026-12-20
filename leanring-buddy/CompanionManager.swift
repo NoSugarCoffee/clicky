@@ -297,10 +297,9 @@ final class CompanionManager: ObservableObject {
         detectedElementBubbleText = nil
     }
 
-    /// Removes the answer's shapes from every screen. Kept apart from
-    /// `clearDetectedElementLocation()`, which the cursor also calls when it
-    /// flies back from pointing, a moment when the answer may still be
-    /// talking about the shapes it drew.
+    /// Kept apart from `clearDetectedElementLocation()`, which the cursor
+    /// also calls when it flies back from pointing, a moment when the answer
+    /// may still be talking about the shapes it drew.
     private func clearVisibleDrawingShapes() {
         visibleDrawingShapes = []
     }
@@ -517,7 +516,7 @@ final class CompanionManager: ObservableObject {
             responseOverlayManager.hideOverlay()
             clearDetectedElementLocation()
             clearVisibleDrawingShapes()
-            // The cancelled response task no longer resets the state itself, and
+            // A cancelled response task leaves the voice state as it is, and
             // the dictation observer leaves .responding alone, so without this
             // the listening waveform would not appear for the new utterance.
             voiceState = .idle
@@ -728,7 +727,7 @@ final class CompanionManager: ObservableObject {
             // That line is dropped and the answer ends normally with the
             // segments that arrived whole.
             let truncationDescription = "Reply was cut off by max_tokens after \(answerProgress.decodedSegments.count) segment(s); "
-                + (unterminatedFinalLine.map { "dropped unfinished line \($0.lineNumber)" } ?? "no unfinished line to drop")
+                + (unterminatedFinalLine.map { droppedLine in "dropped unfinished line \(droppedLine.lineNumber)" } ?? "no unfinished line to drop")
             ClickyAnalytics.trackResponseError(error: truncationDescription)
             print("⚠️ \(truncationDescription)")
         } else if let unterminatedFinalLine {
