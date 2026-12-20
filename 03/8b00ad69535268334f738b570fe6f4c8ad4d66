@@ -1,0 +1,23 @@
+leanring-buddy/OverlayWindow.swift
+  s_486ac9b43e9dfe::t_5abb77128ad432 168-173,580-581,601-602,605-606
+leanring-buddy/CompanionScreenCaptureUtility.swift
+  s_486ac9b43e9dfe::t_08153d0ae41b6f 22-29
+leanring-buddy/CompanionManager.swift
+  s_486ac9b43e9dfe::t_08153d0ae41b6f 300-307,519,575-583,585-587,589-590,592,595-600,604,606-607,609-615,617-625,627,629-677,679-682,684-687,689-709,711-715,718-719,721-724,726-740,742-790,793-806,811-848,850,871-877,1127-1128,1134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "038b00ad69535268334f738b570fe6f4c8ad4d66",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
