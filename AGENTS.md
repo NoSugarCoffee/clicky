@@ -156,6 +156,7 @@ IMPORTANT: Follow these naming rules strictly. Clarity is the top priority.
 - Branch naming: `feature/description` or `fix/description`
 - Commit messages: imperative mood, concise, explain the "why" not the "what"
 - Do not force-push to main
+- This checkout is a personal fork. `origin` is the fork and `upstream` is `farzaa/clicky`. Push branches to `origin` and open pull requests against the fork's `main` (`gh pr create --repo <fork owner>/clicky`). Never push to `upstream` or open a pull request there: `gh` picks the parent repository of a fork by default, so pass `--repo` or run `gh repo set-default` first.
 
 ## Self-Update Instructions
 
