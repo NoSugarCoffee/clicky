@@ -1,0 +1,31 @@
+scripts/typecheck-app.sh
+  s_486ac9b43e9dfe::t_dac34ee2e3b49d 1-61
+leanring-buddy/ExplanationSegment.swift
+  s_486ac9b43e9dfe::t_4bc7f6935c9693 16-17,23-25,36-45,49-50,52,57,61-141,150-153,157-160,162-246,248-260,263-277,281-283,285-288,292-296,301-321,324-325,330-349,353-356,366-368,372-382,385,388-389,392-393,395-401,404-406,408,412-424,427-428,430-435,439-463
+  s_486ac9b43e9dfe::t_1540e9d243c491 1-15,18-22,26-35,46-48,51,53-56,58-60,161,247,261-262,278-280,284,289-291,297-300,322-323,326-329,350-352,357-365,369-371,383-384,386-387,390-391,394,402-403,407,409-411,425-426,429,436-438,464-465
+  s_486ac9b43e9dfe::t_c235f560566bc8 142-149,154-156
+leanring-buddyTests/ExplanationSegmentTests.swift
+  s_486ac9b43e9dfe::t_f1fabbce68666f 1-401
+Package.swift
+  s_486ac9b43e9dfe::t_c235f560566bc8 34
+.gitignore
+  s_486ac9b43e9dfe::t_f457bcc5ef7495 10
+leanring-buddyTests/leanring_buddyTests.swift
+  s_486ac9b43e9dfe::t_d9b61b931f8dbe 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "fa167756adbf44b51924ec8adac4876b9ffbd1b5",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
