@@ -1,0 +1,28 @@
+leanring-buddy/CompanionManager.swift
+  s_486ac9b43e9dfe::t_f7b707ce249af0 630,1010
+leanring-buddy/ClaudeStreamEvent.swift
+  s_486ac9b43e9dfe::t_6f064be0514c10 10-12,14-15,20-25,28,42,47,74-75
+  s_486ac9b43e9dfe::t_f7b707ce249af0 1-9,13,16-19,26-27,29-41,43-46,48-73
+leanring-buddyTests/ClaudeStreamEventTests.swift
+  s_486ac9b43e9dfe::t_6f064be0514c10 1-55
+Package.swift
+  s_486ac9b43e9dfe::t_6f064be0514c10 26,38
+leanring-buddy/ClaudeAPI.swift
+  s_486ac9b43e9dfe::t_f7b707ce249af0 100-102,108-109,146-147,185,187-189,193-199,204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "05680f5c2b24efcdef37398e0ae9aec236d16bd8",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
