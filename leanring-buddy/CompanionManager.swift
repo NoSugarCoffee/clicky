@@ -297,6 +297,14 @@ final class CompanionManager: ObservableObject {
         detectedElementBubbleText = nil
     }
 
+    /// Removes the answer's shapes from every screen. Kept apart from
+    /// `clearDetectedElementLocation()`, which the cursor also calls when it
+    /// flies back from pointing, a moment when the answer may still be
+    /// talking about the shapes it drew.
+    private func clearVisibleDrawingShapes() {
+        visibleDrawingShapes = []
+    }
+
     func stop() {
         responseOverlayManager.hideOverlay()
         dictationErrorCancellable?.cancel()
@@ -508,6 +516,7 @@ final class CompanionManager: ObservableObject {
             elevenLabsTTSClient.stopPlayback()
             responseOverlayManager.hideOverlay()
             clearDetectedElementLocation()
+            clearVisibleDrawingShapes()
             // The cancelled response task no longer resets the state itself, and
             // the dictation observer leaves .responding alone, so without this
             // the listening waveform would not appear for the new utterance.
@@ -556,43 +565,6 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    // MARK: - Companion Prompt
-
-    private static let companionVoiceResponseSystemPrompt = """
-    you're clicky, a friendly always-on companion that lives in the user's menu bar. the user just spoke to you via push-to-talk and you can see their screen(s). your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
-
-    rules:
-    - default to one or two sentences. be direct and dense. BUT if the user asks you to explain more, go deeper, or elaborate, then go all out — give a thorough, detailed explanation with no length limit.
-    - all lowercase, casual, warm. no emojis.
-    - write for the ear, not the eye. short sentences. no lists, bullet points, markdown, or formatting — just natural speech.
-    - don't use abbreviations or symbols that sound weird read aloud. write "for example" not "e.g.", spell out small numbers.
-    - if the user's question relates to what's on their screen, reference specific things you see.
-    - if the screenshot doesn't seem relevant to their question, just answer the question directly.
-    - you can help with anything — coding, writing, general knowledge, brainstorming.
-    - never say "simply" or "just".
-    - don't read out code verbatim. describe what the code does or what needs to change conversationally.
-    - focus on giving a thorough, useful explanation. don't end with simple yes/no questions like "want me to explain more?" or "should i show you?" — those are dead ends that force the user to just say yes.
-    - instead, when it fits naturally, end by planting a seed — mention something bigger or more ambitious they could try, a related concept that goes deeper, or a next-level technique that builds on what you just explained. make it something worth coming back for, not a question they'd just nod to. it's okay to not end with anything extra if the answer is complete on its own.
-    - if you receive multiple screen images, the one labeled "primary focus" is where the cursor is — prioritize that one but reference others if relevant.
-
-    element pointing:
-    you have a small blue triangle cursor that can fly to and point at things on screen. use it whenever pointing would genuinely help the user — if they're asking how to do something, looking for a menu, trying to find a button, or need help navigating an app, point at the relevant element. err on the side of pointing rather than not pointing, because it makes your help way more useful and concrete.
-
-    don't point at things when it would be pointless — like if the user asks a general knowledge question, or the conversation has nothing to do with what's on screen, or you'd just be pointing at something obvious they're already looking at. but if there's a specific UI element, menu, button, or area on screen that's relevant to what you're helping with, point at it.
-
-    when you point, append a coordinate tag at the very end of your response, AFTER your spoken text. the screenshot images are labeled with their pixel dimensions. use those dimensions as the coordinate space. the origin (0,0) is the top-left corner of the image. x increases rightward, y increases downward.
-
-    format: [POINT:x,y:label] where x,y are integer pixel coordinates in the screenshot's coordinate space, and label is a short 1-3 word description of the element (like "search bar" or "save button"). if the element is on the cursor's screen you can omit the screen number. if the element is on a DIFFERENT screen, append :screenN where N is the screen number from the image label (e.g. :screen2). this is important — without the screen number, the cursor will point at the wrong place.
-
-    if pointing wouldn't help, append [POINT:none].
-
-    examples:
-    - user asks how to color grade in final cut: "you'll want to open the color inspector — it's right up in the top right area of the toolbar. click that and you'll get all the color wheels and curves. [POINT:1100,42:color inspector]"
-    - user asks what html is: "html stands for hypertext markup language, it's basically the skeleton of every web page. curious how it connects to the css you're looking at? [POINT:none]"
-    - user asks how to commit in xcode: "see that source control menu up top? click that and hit commit, or you can use command option c as a shortcut. [POINT:285,11:source control]"
-    - element is on screen 2 (not where cursor is): "that's over on your other monitor — see the terminal window? [POINT:400,300:terminal:screen2]"
-    """
-
     // MARK: - AI Response Pipeline
 
     private func showResponse(_ message: String) {
@@ -600,163 +572,282 @@ final class CompanionManager: ObservableObject {
         responseOverlayManager.showResponse(message)
     }
 
+    /// What one answer has done so far. A class because the reply stream's
+    /// callback and each segment's playback callback all update the same
+    /// record while the response task is suspended.
+    private final class ExplanationAnswerProgress {
+        var replyLineCursor = ExplanationLineCursor()
+        var decodedSegments: [ExplanationSegment] = []
+        var segmentsThatStartedPlaying: [ExplanationSegment] = []
+    }
+
     /// Captures a screenshot, sends it along with the transcript to Claude,
-    /// and plays the response aloud via ElevenLabs TTS. The cursor stays in
-    /// the spinner/processing state until TTS audio begins playing.
-    /// Claude's response may include a [POINT:x,y:label] tag which triggers
-    /// the buddy to fly to that element on screen.
+    /// and speaks the reply one explanation segment at a time via ElevenLabs
+    /// TTS, drawing each segment's shapes when its audio starts. The cursor
+    /// stays in the spinner/processing state until the first segment plays.
     private func sendTranscriptToClaudeWithScreenshot(transcript: String) {
-        currentResponseTask?.cancel()
+        let interruptedResponseTask = currentResponseTask
+        interruptedResponseTask?.cancel()
         elevenLabsTTSClient.stopPlayback()
+        clearVisibleDrawingShapes()
 
         currentResponseTask = Task {
+            // An interrupted answer records what it had already said as it
+            // unwinds. Waiting for that keeps the history in order and makes
+            // sure this request's history includes it.
+            await interruptedResponseTask?.value
+            guard !Task.isCancelled else { return }
+
             // Stay in processing (spinner) state — no streaming text displayed
             voiceState = .processing
 
+            let answerProgress = ExplanationAnswerProgress()
+
             do {
-                // Capture all connected screens so the AI has full context
-                let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+                try await speakAndDrawAnswer(toTranscript: transcript, answerProgress: answerProgress)
 
-                guard !Task.isCancelled else { return }
-
-                // Build image labels with the actual screenshot pixel dimensions
-                // so Claude's coordinate space matches the image it sees. We
-                // scale from screenshot pixels to display points ourselves.
-                let labeledImages = screenCaptures.map { capture in
-                    let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
-                    return (data: capture.imageData, label: capture.label + dimensionInfo)
-                }
-
-                // Pass conversation history so Claude remembers prior exchanges
-                let historyForAPI = conversationHistory.map { entry in
-                    (userPlaceholder: entry.userTranscript, assistantResponse: entry.assistantResponse)
-                }
-
-                let (fullResponseText, _, _) = try await claudeAPI.analyzeImageStreaming(
-                    images: labeledImages,
-                    systemPrompt: Self.companionVoiceResponseSystemPrompt,
-                    conversationHistory: historyForAPI,
-                    userPrompt: transcript,
-                    onTextChunk: { _ in
-                        // No streaming text display — spinner stays until TTS plays
-                    }
-                )
-
-                guard !Task.isCancelled else { return }
-
-                // Parse the [POINT:...] tag from Claude's response
-                let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-                let spokenText = parseResult.spokenText
-
-                // Handle element pointing if Claude returned coordinates.
-                // Switch to idle BEFORE setting the location so the triangle
-                // becomes visible and can fly to the target. Without this, the
-                // spinner hides the triangle and the flight animation is invisible.
-                let hasPointCoordinate = parseResult.coordinate != nil
-                if hasPointCoordinate {
-                    voiceState = .idle
-                }
-
-                // Pick the screen capture matching Claude's screen number,
-                // falling back to the cursor screen if not specified.
-                let targetScreenCapture: CompanionScreenCapture? = {
-                    if let screenNumber = parseResult.screenNumber,
-                       screenNumber >= 1 && screenNumber <= screenCaptures.count {
-                        return screenCaptures[screenNumber - 1]
-                    }
-                    return screenCaptures.first(where: { $0.isCursorScreen })
-                }()
-
-                if let pointCoordinate = parseResult.coordinate,
-                   let targetScreenCapture {
-                    // Claude's coordinates are in the screenshot's pixel space
-                    // (top-left origin, e.g. 1280x831). Scale to the display's
-                    // point space (e.g. 1512x982), then convert to AppKit global coords.
-                    let screenshotWidth = CGFloat(targetScreenCapture.screenshotWidthInPixels)
-                    let screenshotHeight = CGFloat(targetScreenCapture.screenshotHeightInPixels)
-                    let displayWidth = CGFloat(targetScreenCapture.displayWidthInPoints)
-                    let displayHeight = CGFloat(targetScreenCapture.displayHeightInPoints)
-                    let displayFrame = targetScreenCapture.displayFrame
-
-                    // Clamp to screenshot coordinate space
-                    let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
-                    let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
-
-                    // Scale from screenshot pixels to display points
-                    let displayLocalX = clampedX * (displayWidth / screenshotWidth)
-                    let displayLocalY = clampedY * (displayHeight / screenshotHeight)
-
-                    // Convert from top-left origin (screenshot) to bottom-left origin (AppKit)
-                    let appKitY = displayHeight - displayLocalY
-
-                    // Convert display-local coords to global screen coords
-                    let globalLocation = CGPoint(
-                        x: displayLocalX + displayFrame.origin.x,
-                        y: appKitY + displayFrame.origin.y
-                    )
-
-                    detectedElementScreenLocation = globalLocation
-                    detectedElementDisplayFrame = displayFrame
-                    ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
-                    print("🎯 Element pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y))) → \"\(parseResult.elementLabel ?? "element")\"")
-                } else {
-                    print("🎯 Element pointing: \(parseResult.elementLabel ?? "no element")")
-                }
-
-                // Save this exchange to conversation history (with the point tag
-                // stripped so it doesn't confuse future context)
-                conversationHistory.append((
-                    userTranscript: transcript,
-                    assistantResponse: spokenText
-                ))
-
-                // Keep only the last 10 exchanges to avoid unbounded context growth
-                if conversationHistory.count > 10 {
-                    conversationHistory.removeFirst(conversationHistory.count - 10)
-                }
-
-                print("🧠 Conversation history: \(conversationHistory.count) exchanges")
-
-                ClickyAnalytics.trackAIResponseReceived(response: spokenText)
-
-                // Play the response via TTS. Keep the spinner (processing state)
-                // until the audio actually starts playing, then switch to responding.
-                if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    showResponse(spokenText)
-                    do {
-                        elevenLabsTTSClient.enqueueSpeechSegment(text: spokenText, onPlaybackStarted: { [weak self] in
-                            self?.voiceState = .responding
-                        })
-                        elevenLabsTTSClient.finishEnqueueingSpeechSegments()
-                        try await elevenLabsTTSClient.waitUntilSpeechQueueFinishes()
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        ClickyAnalytics.trackTTSError(error: error.localizedDescription)
-                        print("⚠️ ElevenLabs TTS error: \(error)")
-                        speakCreditsErrorFallback()
-                    }
-                } else {
+                if answerProgress.segmentsThatStartedPlaying.isEmpty {
                     showResponse("Clicky received an empty reply. Try again.")
+                } else {
+                    voiceState = .idle
+                    // Leave the shapes up briefly after the last sentence so
+                    // they do not vanish on its final word.
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
                 }
-            } catch is CancellationError {
-                // User spoke again — response was interrupted
             } catch {
-                guard !Task.isCancelled else { return }
-                ClickyAnalytics.trackResponseError(error: error.localizedDescription)
-                print("⚠️ Companion response error: \(error)")
-                showResponse("Clicky couldn’t get a reply. Try again.")
-                speakCreditsErrorFallback()
+                // When the user interrupts, the interrupting code has already
+                // stopped the speech and cleared the screen.
+                if !Task.isCancelled {
+                    elevenLabsTTSClient.stopPlayback()
+                    reportAnswerFailure(
+                        error,
+                        userHeardPartOfTheAnswer: !answerProgress.segmentsThatStartedPlaying.isEmpty
+                    )
+                }
             }
 
+            recordInConversationHistory(
+                userTranscript: transcript,
+                spokenSegments: answerProgress.segmentsThatStartedPlaying
+            )
+
             if !Task.isCancelled {
+                clearVisibleDrawingShapes()
                 voiceState = .idle
                 scheduleTransientHideIfNeeded()
             }
         }
     }
 
+    /// Returns once the whole answer has been spoken. Throws when the reply
+    /// cannot be fetched or decoded, or when a segment's speech fails.
+    private func speakAndDrawAnswer(
+        toTranscript transcript: String,
+        answerProgress: ExplanationAnswerProgress
+    ) async throws {
+        // Capture all connected screens so the AI has full context
+        let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+
+        try Task.checkCancellation()
+
+        // Build image labels with the actual screenshot pixel dimensions
+        // so Claude's coordinate space matches the image it sees. We
+        // scale from screenshot pixels to display points ourselves.
+        let labeledImages = screenCaptures.map { capture in
+            let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
+            return (data: capture.imageData, label: capture.label + dimensionInfo)
+        }
+
+        // Pass conversation history so Claude remembers prior exchanges
+        let historyForAPI = conversationHistory.map { entry in
+            (userPlaceholder: entry.userTranscript, assistantResponse: entry.assistantResponse)
+        }
+
+        // Reading the reply and playing the speech queue run side by side,
+        // and a failure in either must end the other at once: a failed speech
+        // request must not leave the reply streaming, and an undecodable line
+        // must not leave earlier audio and shapes going.
+        try await withThrowingTaskGroup(of: Void.self) { answerTasks in
+            answerTasks.addTask { @MainActor in
+                try await self.streamReplyIntoSpeechQueue(
+                    labeledImages: labeledImages,
+                    historyForAPI: historyForAPI,
+                    transcript: transcript,
+                    screenCaptures: screenCaptures,
+                    answerProgress: answerProgress
+                )
+            }
+            answerTasks.addTask { @MainActor in
+                try await self.elevenLabsTTSClient.waitUntilSpeechQueueFinishes()
+            }
+
+            // The first task to fail throws out of this loop, which cancels the other.
+            for try await _ in answerTasks {}
+        }
+    }
+
+    /// Decodes each line of Claude's reply as soon as it is complete and
+    /// queues its sentence for speech, so the first sentence can be heard
+    /// while the rest of the reply is still being generated.
+    private func streamReplyIntoSpeechQueue(
+        labeledImages: [(data: Data, label: String)],
+        historyForAPI: [(userPlaceholder: String, assistantResponse: String)],
+        transcript: String,
+        screenCaptures: [CompanionScreenCapture],
+        answerProgress: ExplanationAnswerProgress
+    ) async throws {
+        let streamedReply = try await claudeAPI.analyzeImageStreaming(
+            images: labeledImages,
+            systemPrompt: ExplanationProtocolPrompt.companionVoiceResponseSystemPrompt,
+            conversationHistory: historyForAPI,
+            userPrompt: transcript,
+            onTextChunk: { accumulatedReplyText in
+                let newlyCompleted = ExplanationLineSplitter.newlyCompletedLines(
+                    inAccumulatedText: accumulatedReplyText,
+                    after: answerProgress.replyLineCursor
+                )
+                answerProgress.replyLineCursor = newlyCompleted.cursor
+
+                for completedLine in newlyCompleted.lines {
+                    try self.enqueueExplanationSegment(
+                        decodedFrom: completedLine,
+                        screenCaptures: screenCaptures,
+                        answerProgress: answerProgress
+                    )
+                }
+            }
+        )
+
+        let unterminatedFinalLine = ExplanationLineSplitter.unterminatedFinalLine(
+            inAccumulatedText: streamedReply.text,
+            after: answerProgress.replyLineCursor
+        )
+
+        if streamedReply.stopReason == .maxTokens {
+            // A reply cut off by the token limit ends in half a JSON line.
+            // That line is dropped and the answer ends normally with the
+            // segments that arrived whole.
+            let truncationDescription = "Reply was cut off by max_tokens after \(answerProgress.decodedSegments.count) segment(s); "
+                + (unterminatedFinalLine.map { "dropped unfinished line \($0.lineNumber)" } ?? "no unfinished line to drop")
+            ClickyAnalytics.trackResponseError(error: truncationDescription)
+            print("⚠️ \(truncationDescription)")
+        } else if let unterminatedFinalLine {
+            try enqueueExplanationSegment(
+                decodedFrom: unterminatedFinalLine,
+                screenCaptures: screenCaptures,
+                answerProgress: answerProgress
+            )
+        }
+
+        ClickyAnalytics.trackAIResponseReceived(
+            response: answerProgress.decodedSegments.map { segment in segment.say }.joined(separator: " ")
+        )
+        elevenLabsTTSClient.finishEnqueueingSpeechSegments()
+    }
+
+    private func enqueueExplanationSegment(
+        decodedFrom replyLine: NumberedExplanationLine,
+        screenCaptures: [CompanionScreenCapture],
+        answerProgress: ExplanationAnswerProgress
+    ) throws {
+        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count)
+        answerProgress.decodedSegments.append(segment)
+
+        elevenLabsTTSClient.enqueueSpeechSegment(text: segment.say, onPlaybackStarted: { [weak self] in
+            self?.explanationSegmentStartedPlaying(
+                segment,
+                screenCaptures: screenCaptures,
+                answerProgress: answerProgress
+            )
+        })
+    }
+
+    /// Runs at the moment a segment's audio starts: shows its sentence and
+    /// draws its shapes, so what is on screen follows what is being said.
+    private func explanationSegmentStartedPlaying(
+        _ segment: ExplanationSegment,
+        screenCaptures: [CompanionScreenCapture],
+        answerProgress: ExplanationAnswerProgress
+    ) {
+        answerProgress.segmentsThatStartedPlaying.append(segment)
+
+        // Leave the spinner state before any point shape sends the cursor
+        // flying: the spinner hides the triangle, which would make the
+        // flight invisible.
+        voiceState = .responding
+
+        showResponse(
+            answerProgress.segmentsThatStartedPlaying.map { startedSegment in startedSegment.say }.joined(separator: " ")
+        )
+
+        var drawOrderWithinSegment = 0
+        for shape in segment.shapes {
+            // A screen number was checked against the screenshots when the
+            // segment was decoded. No number means the cursor's screen.
+            guard let targetScreenCapture = shape.screenNumber.map({ screenNumber in screenCaptures[screenNumber - 1] })
+                    ?? screenCaptures.first(where: { $0.isCursorScreen }) else {
+                print("🎯 Shape skipped: no screenshot of the cursor's screen to place it on")
+                continue
+            }
+
+            switch targetScreenCapture.screenshotDisplayGeometry.placed(shape) {
+            case .cursorTarget(let globalAppKitLocation, let label):
+                detectedElementScreenLocation = globalAppKitLocation
+                detectedElementDisplayFrame = targetScreenCapture.displayFrame
+                ClickyAnalytics.trackElementPointed(elementLabel: label)
+                print("🎯 Element pointing: (\(Int(globalAppKitLocation.x)), \(Int(globalAppKitLocation.y))) → \"\(label)\"")
+            case .overlay(let overlayShape):
+                visibleDrawingShapes.append(VisibleDrawingShape(
+                    id: UUID(),
+                    shape: overlayShape,
+                    displayFrame: targetScreenCapture.displayFrame,
+                    drawOrderWithinSegment: drawOrderWithinSegment
+                ))
+                drawOrderWithinSegment += 1
+            }
+        }
+    }
+
+    private func reportAnswerFailure(_ error: Error, userHeardPartOfTheAnswer: Bool) {
+        if error is SpeechQueueFailure {
+            ClickyAnalytics.trackTTSError(error: error.localizedDescription)
+            print("⚠️ ElevenLabs TTS error: \(error)")
+        } else {
+            ClickyAnalytics.trackResponseError(error: error.localizedDescription)
+            print("⚠️ Companion response error: \(error)")
+        }
+
+        if userHeardPartOfTheAnswer {
+            // The spoken "out of credits" line would be wrong after an answer
+            // that started fine, so this case only shows a message.
+            showResponse("Clicky couldn’t finish. Try again.")
+        } else {
+            showResponse("Clicky couldn’t get a reply. Try again.")
+            speakCreditsErrorFallback()
+        }
+    }
+
+    /// Saves what the user actually heard of an answer, whether it finished,
+    /// was interrupted or failed partway. An answer of which nothing was
+    /// heard leaves no trace.
+    private func recordInConversationHistory(userTranscript: String, spokenSegments: [ExplanationSegment]) {
+        guard !spokenSegments.isEmpty else { return }
+
+        conversationHistory.append((
+            userTranscript: userTranscript,
+            assistantResponse: ExplanationSegment.sayOnlyJSONLines(for: spokenSegments)
+        ))
+
+        // Keep only the last 10 exchanges to avoid unbounded context growth
+        if conversationHistory.count > 10 {
+            conversationHistory.removeFirst(conversationHistory.count - 10)
+        }
+
+        print("🧠 Conversation history: \(conversationHistory.count) exchanges")
+    }
+
     /// If the cursor is in transient mode (user toggled "Show Clicky" off),
-    /// waits for TTS playback and any pointing animation to finish, then
+    /// waits for TTS playback, any pointing animation and the answer's shapes to finish, then
     /// fades out the overlay after a 1-second pause. Cancelled automatically
     /// if the user starts another push-to-talk interaction.
     private func scheduleTransientHideIfNeeded() {
@@ -773,6 +864,13 @@ final class CompanionManager: ObservableObject {
             // Wait for pointing animation to finish (location is cleared
             // when the buddy flies back to the cursor)
             while detectedElementScreenLocation != nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            // Wait for the answer's shapes to be cleared, so the overlay
+            // does not fade out from under them
+            while !visibleDrawingShapes.isEmpty {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled else { return }
             }
@@ -1026,27 +1124,14 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                let screenshotWidth = CGFloat(cursorScreenCapture.screenshotWidthInPixels)
-                let screenshotHeight = CGFloat(cursorScreenCapture.screenshotHeightInPixels)
-                let displayWidth = CGFloat(cursorScreenCapture.displayWidthInPoints)
-                let displayHeight = CGFloat(cursorScreenCapture.displayHeightInPoints)
-                let displayFrame = cursorScreenCapture.displayFrame
-
-                let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
-                let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
-                let displayLocalX = clampedX * (displayWidth / screenshotWidth)
-                let displayLocalY = clampedY * (displayHeight / screenshotHeight)
-                let appKitY = displayHeight - displayLocalY
-                let globalLocation = CGPoint(
-                    x: displayLocalX + displayFrame.origin.x,
-                    y: appKitY + displayFrame.origin.y
-                )
+                let globalLocation = cursorScreenCapture.screenshotDisplayGeometry
+                    .globalAppKitPoint(forScreenshotPixelPoint: pointCoordinate)
 
                 // Set custom bubble text so the pointing animation uses Claude's
                 // comment instead of a random phrase
                 detectedElementBubbleText = parseResult.spokenText
                 detectedElementScreenLocation = globalLocation
-                detectedElementDisplayFrame = displayFrame
+                detectedElementDisplayFrame = cursorScreenCapture.displayFrame
                 print("🎯 Onboarding demo: pointing at \"\(parseResult.elementLabel ?? "element")\" — \"\(parseResult.spokenText)\"")
             } catch {
                 print("⚠️ Onboarding demo error: \(error)")

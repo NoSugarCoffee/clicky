@@ -165,6 +165,12 @@ struct BlueCursorView: View {
     /// Only during the return flight can cursor movement cancel the animation.
     @State private var isReturningToCursor: Bool = false
 
+    /// Counts how many times the buddy has started pointing. An answer can
+    /// send the buddy to a second element while it is still pointing at the
+    /// first, and the first pointing's delayed "fly back" must not cut the
+    /// second one short, so each pointing only acts on its own number.
+    @State private var pointingSessionNumber: Int = 0
+
     // MARK: - Onboarding Video Layout
 
     private let onboardingVideoPlayerWidth: CGFloat = 330
@@ -571,6 +577,8 @@ struct BlueCursorView: View {
     /// scale-in entrance and variable-speed character streaming.
     private func startPointingAtElement() {
         buddyNavigationMode = .pointingAtTarget
+        pointingSessionNumber += 1
+        let thisPointingSessionNumber = pointingSessionNumber
 
         // Rotate back to default pointer angle now that we've arrived
         triangleRotationDegrees = -35.0
@@ -590,10 +598,12 @@ struct BlueCursorView: View {
         streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
             // All characters streamed — hold for 3 seconds, then fly back
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                guard self.buddyNavigationMode == .pointingAtTarget,
+                      self.pointingSessionNumber == thisPointingSessionNumber else { return }
                 self.navigationBubbleOpacity = 0.0
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                    guard self.buddyNavigationMode == .pointingAtTarget,
+                          self.pointingSessionNumber == thisPointingSessionNumber else { return }
                     self.startFlyingBackToCursor()
                 }
             }

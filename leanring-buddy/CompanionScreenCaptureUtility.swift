@@ -19,6 +19,14 @@ struct CompanionScreenCapture {
     let displayFrame: CGRect
     let screenshotWidthInPixels: Int
     let screenshotHeightInPixels: Int
+
+    /// Maps coordinates Claude gives in this screenshot onto the screen.
+    var screenshotDisplayGeometry: ScreenshotDisplayGeometry {
+        ScreenshotDisplayGeometry(
+            screenshotSizeInPixels: CGSize(width: screenshotWidthInPixels, height: screenshotHeightInPixels),
+            displayFrame: displayFrame
+        )
+    }
 }
 
 @MainActor
