@@ -1,0 +1,21 @@
+leanring-buddy/ExplanationSegment.swift
+  s_486ac9b43e9dfe::t_f10324ed3a5452 106
+leanring-buddyTests/ExplanationSegmentTests.swift
+  s_486ac9b43e9dfe::t_9a73b062882de7 133-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "d2f50e11cad43020617b5ebeca1fa97dbd3181eb",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
