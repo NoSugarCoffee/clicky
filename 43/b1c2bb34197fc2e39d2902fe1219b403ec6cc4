@@ -1,0 +1,19 @@
+leanring-buddy/CompanionManager.swift
+  s_486ac9b43e9dfe::t_331c3629c90652 720-723,756-761
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "43b1c2bb34197fc2e39d2902fe1219b403ec6cc4",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
