@@ -97,14 +97,16 @@ class ClaudeAPI {
 
     /// Send a vision request to Claude with streaming.
     /// Calls `onTextChunk` on the main actor each time new text arrives so the UI updates progressively.
-    /// Returns the full accumulated text and total duration when the stream completes.
+    /// An error thrown by `onTextChunk` abandons the stream and is rethrown.
+    /// Returns the full accumulated text, total duration, and the reason Claude stopped
+    /// (nil if the stream ended without stating one) when the stream completes.
     func analyzeImageStreaming(
         images: [(data: Data, label: String)],
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
-        onTextChunk: @MainActor @Sendable (String) -> Void
-    ) async throws -> (text: String, duration: TimeInterval) {
+        onTextChunk: @MainActor @Sendable (String) throws -> Void
+    ) async throws -> (text: String, duration: TimeInterval, stopReason: ClaudeStopReason?) {
         let startTime = Date()
 
         var request = makeAPIRequest()
@@ -141,7 +143,8 @@ class ClaudeAPI {
 
         let body: [String: Any] = [
             "model": model,
-            "max_tokens": 1024,
+            // Shape coordinates take many more tokens than the sentences they accompany.
+            "max_tokens": 2048,
             "stream": true,
             "system": systemPrompt,
             "messages": messages
@@ -179,36 +182,26 @@ class ClaudeAPI {
 
         // Parse SSE stream — each event is "data: {json}\n\n"
         var accumulatedResponseText = ""
+        var stopReason: ClaudeStopReason?
 
-        for try await line in byteStream.lines {
-            // SSE lines look like: "data: {...}"
-            guard line.hasPrefix("data: ") else { continue }
-            let jsonString = String(line.dropFirst(6)) // Drop "data: " prefix
-
-            // End of stream marker
-            guard jsonString != "[DONE]" else { break }
-
-            guard let jsonData = jsonString.data(using: .utf8),
-                  let eventPayload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                  let eventType = eventPayload["type"] as? String else {
-                continue
-            }
-
-            // We care about content_block_delta events that contain text chunks
-            if eventType == "content_block_delta",
-               let delta = eventPayload["delta"] as? [String: Any],
-               let deltaType = delta["type"] as? String,
-               deltaType == "text_delta",
-               let textChunk = delta["text"] as? String {
+        streamEvents: for try await line in byteStream.lines {
+            switch ClaudeStreamEvent(serverSentEventLine: line) {
+            case .textDelta(let textChunk):
                 accumulatedResponseText += textChunk
                 // Send the accumulated text so far to the UI for progressive rendering
                 let currentAccumulatedText = accumulatedResponseText
-                await onTextChunk(currentAccumulatedText)
+                try await onTextChunk(currentAccumulatedText)
+            case .messageStopped(let messageStopReason):
+                stopReason = messageStopReason
+            case .endOfStream:
+                break streamEvents
+            case .ignored:
+                continue
             }
         }
 
         let duration = Date().timeIntervalSince(startTime)
-        return (text: accumulatedResponseText, duration: duration)
+        return (text: accumulatedResponseText, duration: duration, stopReason: stopReason)
     }
 
     /// Non-streaming fallback for validation requests where we don't need progressive display.

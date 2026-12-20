@@ -23,6 +23,7 @@ let package = Package(
             name: "Clicky",
             path: "leanring-buddy",
             sources: [
+                "ClaudeStreamEvent.swift",
                 "ExplanationSegment.swift",
                 "OrderedSpeechQueue.swift",
             ],
@@ -34,6 +35,7 @@ let package = Package(
             path: "leanring-buddyTests",
             exclude: ["leanring_buddyTests.swift"],
             sources: [
+                "ClaudeStreamEventTests.swift",
                 "ExplanationSegmentTests.swift",
                 "OrderedSpeechQueueTests.swift",
             ],
