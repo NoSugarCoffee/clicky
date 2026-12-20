@@ -5,7 +5,7 @@
 
 ## Overview
 
-macOS menu bar companion app. Lives entirely in the macOS status bar (no dock icon, no main window). Clicking the menu bar icon opens a custom floating panel with companion voice controls. Uses push-to-talk (ctrl+option) to capture voice input, transcribes it via AssemblyAI streaming, and sends the transcript + a screenshot of the user's screen to Claude. Claude responds with text (streamed via SSE) and voice (ElevenLabs TTS). A blue cursor overlay can fly to and point at UI elements Claude references on any connected monitor.
+macOS menu bar companion app. Lives entirely in the macOS status bar (no dock icon, no main window). Clicking the menu bar icon opens a custom floating panel with companion voice controls. Uses push-to-talk (ctrl+option) to capture voice input, transcribes it via AssemblyAI streaming, and sends the transcript + a screenshot of the user's screen to Claude. Claude responds with text (streamed via SSE) and voice (ElevenLabs TTS), one sentence at a time. While each sentence is spoken, Clicky draws what it is talking about on a transparent overlay — rings, highlight boxes, arrows, lines, polygons and text labels — and a blue cursor can fly to and point at UI elements Claude references, on any connected monitor.
 
 All API keys live on a Cloudflare Worker proxy — nothing sensitive ships in the app.
 
@@ -16,10 +16,12 @@ All API keys live on a Cloudflare Worker proxy — nothing sensitive ships in th
 - **Pattern**: MVVM with `@StateObject` / `@Published` state management
 - **AI Chat**: Claude (Sonnet 4.6 default, Opus 4.6 optional) via Cloudflare Worker proxy with SSE streaming
 - **Speech-to-Text**: OpenRouter buffered WAV upload or AssemblyAI real-time streaming (`u3-rt-pro` model) via websocket, with OpenAI and Apple Speech as fallbacks
-- **Text-to-Speech**: ElevenLabs (`eleven_flash_v2_5` model) via Cloudflare Worker proxy
+- **Text-to-Speech**: ElevenLabs (`eleven_flash_v2_5` model) via Cloudflare Worker proxy. An answer is spoken as an ordered queue of segments: speech is requested for up to two segments at a time and played back strictly in order (`OrderedSpeechQueue` decides, `ElevenLabsTTSClient` plays).
 - **Screen Capture**: ScreenCaptureKit (macOS 14.2+), multi-monitor support
 - **Voice Input**: Push-to-talk via `AVAudioEngine` + pluggable transcription-provider layer. System-wide keyboard shortcut via listen-only CGEvent tap.
-- **Element Pointing**: Claude embeds `[POINT:x,y:label:screenN]` tags in responses. The overlay parses these, maps coordinates to the correct monitor, and animates the blue cursor along a bezier arc to the target.
+- **Explanation Segments**: Claude replies in JSON Lines. Each line is one explanation segment: `{"say": ..., "shapes": [...]}`. Lines are decoded as they stream in (`ExplanationSegment.swift`), each `say` is queued for speech, and a segment's shapes appear at the moment its audio starts playing. The prompt for this protocol lives in `ExplanationProtocolPrompt.swift`.
+- **Screen Drawing**: Shapes are `ring`, `highlight`, `arrow`, `line`, `polygon` and `label`, given in screenshot pixel coordinates with an optional 1-based `screen`. They are scaled to overlay points, drawn by `ScreenDrawingOverlayView` beneath the cursor on the matching monitor, kept until the answer ends, and cleared 1 second after the last sentence or immediately when the hotkey is pressed.
+- **Element Pointing**: A `point` shape maps its coordinates to the correct monitor and animates the blue cursor along a bezier arc to the target. The onboarding demo still uses a trailing `[POINT:x,y:label]` tag with its own prompt.
 - **Concurrency**: `@MainActor` isolation, async/await throughout
 - **Analytics**: PostHog via `ClickyAnalytics.swift`
 
@@ -47,19 +49,29 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 
 **Shared URLSession for AssemblyAI**: A single long-lived `URLSession` is shared across all AssemblyAI streaming sessions (owned by the provider, not the session). Creating and invalidating a URLSession per session corrupts the OS connection pool and causes "Socket is not connected" errors after a few rapid reconnections.
 
-**Transient Cursor Mode**: When "Show Clicky" is off, pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing), then fades it out automatically after 1 second of inactivity.
+**Transient Cursor Mode**: When "Show Clicky" is off, pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing and drawing), then fades it out automatically after 1 second of inactivity, once the answer's shapes have been cleared.
+
+**Speak-And-Draw Sync Without Timestamps**: The only signal that ties drawing to speech is "this segment's audio started playing". That works with any speech provider behind the Worker, including the OpenRouter path, which returns plain MP3 with no character timestamps. The cost is one TTS request per sentence and a possible short pause between sentences.
+
+**Strict Reply Decoding**: A reply line that is not a valid explanation segment ends the answer with an error instead of being spoken, because the fallback would read JSON aloud. If nothing has been heard yet the whole answer fails as before; if part was heard, speech and shapes stop and an on-screen message asks the user to try again. The one tolerated case is a reply cut off by `max_tokens`, whose unfinished last line is dropped.
+
+**Conversation History Format**: Assistant turns are stored as say-only JSON Lines (shapes removed) of the segments that actually started playing, including for interrupted and failed answers. Keeping the protocol's format in the history stops old turns from pulling Claude back to plain text.
 
 ## Key Files
 
 | File | Lines | Purpose |
 |------|-------|---------|
 | `leanring_buddyApp.swift` | ~89 | Menu bar app entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `MenuBarPanelManager` and starts `CompanionManager`. No main window — the app lives entirely in the status bar. |
-| `CompanionManager.swift` | ~1026 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~1141 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, cursor visibility, and the shapes currently drawn on screen. Coordinates the full push-to-talk → screenshot → Claude → per-segment TTS → drawing and pointing pipeline. |
 | `MenuBarPanelManager.swift` | ~243 | NSStatusItem + custom NSPanel lifecycle. Creates the menu bar icon, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
 | `CompanionPanelView.swift` | ~761 | SwiftUI panel content for the menu bar dropdown. Shows companion status, push-to-talk instructions, model picker (Sonnet/Opus), permissions UI, DM feedback button, and quit button. Dark aesthetic using `DS` design system. |
-| `OverlayWindow.swift` | ~881 | Full-screen transparent overlay hosting the blue cursor, response text, waveform, and spinner. Handles cursor animation, element pointing with bezier arcs, multi-monitor coordinate mapping, and fade-out transitions. |
-| `CompanionResponseOverlay.swift` | ~217 | SwiftUI view for the response text bubble and waveform displayed next to the cursor in the overlay. |
-| `CompanionScreenCaptureUtility.swift` | ~132 | Multi-monitor screenshot capture using ScreenCaptureKit. Returns labeled image data for each connected display. |
+| `OverlayWindow.swift` | ~911 | Full-screen transparent overlay hosting the blue cursor, response text, waveform, and spinner, with the screen drawing layer beneath them. Handles cursor animation, element pointing with bezier arcs, multi-monitor coordinate mapping, and fade-out transitions. |
+| `ScreenDrawingOverlayView.swift` | ~247 | SwiftUI layer that draws one screen's shapes: stroke-on animation for rings, highlights, arrows, lines and polygons, pop-in capsule labels kept inside the screen, fade-out on clear. Takes its shapes as a value and never takes input. |
+| `ExplanationSegment.swift` | ~465 | The reply protocol, as pure logic: `ExplanationSegment` and `DrawingShape` types with validation at decode time, splitting streamed text into lines, the say-only history format, and conversion from screenshot pixels to overlay points and global AppKit coordinates. |
+| `ExplanationProtocolPrompt.swift` | ~75 | The companion system prompt that tells Claude to reply in the explanation segment protocol. A test decodes every example in it with the real decoder. |
+| `OrderedSpeechQueue.swift` | ~174 | Value-type state machine for speaking an answer segment by segment: which speech requests to start, which segment's audio to play next, when the queue is finished, and what a failure interrupted. |
+| `CompanionResponseOverlay.swift` | ~185 | SwiftUI view for the response text bubble and waveform displayed next to the cursor in the overlay. |
+| `CompanionScreenCaptureUtility.swift` | ~136 | Multi-monitor screenshot capture using ScreenCaptureKit. Returns labeled image data for each connected display, with the geometry that maps screenshot coordinates onto that display. |
 | `BuddyDictationManager.swift` | ~866 | Push-to-talk voice pipeline. Handles microphone capture via `AVAudioEngine`, provider-aware permission checks, keyboard/button dictation sessions, transcript finalization, shortcut parsing, contextual keyterms, and live audio-level reporting for waveform feedback. |
 | `BuddyTranscriptionProvider.swift` | ~100 | Protocol surface and provider factory for voice transcription backends. Resolves provider based on `VoiceTranscriptionProvider` in Info.plist — AssemblyAI, OpenAI, or Apple Speech. |
 | `AssemblyAIStreamingTranscriptionProvider.swift` | ~478 | Streaming transcription provider. Fetches temp tokens from the Cloudflare Worker, opens an AssemblyAI v3 websocket, streams PCM16 audio, tracks turn-based transcripts, and delivers finalized text on key-up. Shares a single URLSession across all sessions. |
@@ -67,15 +79,18 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
 | `GlobalPushToTalkShortcutMonitor.swift` | ~132 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
-| `ClaudeAPI.swift` | ~291 | Claude vision API client with streaming (SSE) and non-streaming modes. TLS warmup optimization, image MIME detection, conversation history support. |
+| `ClaudeAPI.swift` | ~284 | Claude vision API client with streaming (SSE) and non-streaming modes. The streaming call reports the reply's stop reason and lets its text callback abort the stream. TLS warmup optimization, image MIME detection, conversation history support. |
+| `ClaudeStreamEvent.swift` | ~75 | Pure parser for one line of the Anthropic-format SSE stream: text deltas, the stop reason, and the end marker. |
 | `OpenAIAPI.swift` | ~142 | OpenAI GPT vision API client. |
-| `ElevenLabsTTSClient.swift` | ~81 | ElevenLabs TTS client. Sends text to the Worker proxy, plays back audio via `AVAudioPlayer`. Exposes `isPlaying` for transient cursor scheduling. |
+| `ElevenLabsTTSClient.swift` | ~247 | ElevenLabs TTS client. Takes an answer's segments one at a time, fetches their speech through the Worker proxy, and plays them in order via `AVAudioPlayer`, driven by `OrderedSpeechQueue`. Reports when each segment starts playing, lets the caller await the end of the queue or its failure, and exposes `isPlaying` for transient cursor scheduling. |
 | `ElementLocationDetector.swift` | ~335 | Detects UI element locations in screenshots for cursor pointing. |
 | `DesignSystem.swift` | ~880 | Design system tokens — colors, corner radii, shared styles. All UI references `DS.Colors`, `DS.CornerRadius`, etc. |
 | `ClickyAnalytics.swift` | ~121 | PostHog analytics integration for usage tracking. |
 | `WindowPositionManager.swift` | ~262 | Window placement logic, Screen Recording permission flow, and accessibility permission helpers. |
 | `AppBundleConfiguration.swift` | ~28 | Runtime configuration reader for keys stored in the app bundle Info.plist. |
 | `worker/src/index.ts` | ~142 | Cloudflare Worker proxy. Routes for chat, speech, OpenRouter transcription, and AssemblyAI temporary tokens. |
+| `Package.swift` | ~50 | Swift package that builds only the pure-logic app files (`sources:` lists them) so their tests run with `swift test`. Not used to build the app. |
+| `scripts/typecheck-app.sh` | ~61 | Type-checks the whole app target with the app's compiler settings, without `xcodebuild`. |
 
 ## Build & Run
 
@@ -90,6 +105,21 @@ open leanring-buddy.xcodeproj
 ```
 
 **Do NOT run `xcodebuild` from the terminal** — it invalidates TCC (Transparency, Consent, and Control) permissions and the app will need to re-request screen recording, accessibility, etc.
+
+### Checks without Xcode
+
+```bash
+# Unit tests for the pure-logic files (Swift Testing). The same test files
+# also belong to the Xcode test target.
+swift test
+
+# Type-check every file of the app target with the app's compiler settings.
+# Needs one earlier Xcode build for the Swift package modules; set
+# CLICKY_DERIVED_DATA_DIRECTORY to pick a specific DerivedData directory.
+./scripts/typecheck-app.sh
+```
+
+A pure-logic file imports only Foundation and CoreGraphics and declares its types `nonisolated`, so it builds outside the app. To test a new one, add it to `sources:` of the `Clicky` target in `Package.swift` and its test file to the test target. `typecheck-app.sh` prints the known warnings listed above; a change should add none.
 
 ## Cloudflare Worker
 
