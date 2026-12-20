@@ -1,0 +1,32 @@
+leanring-buddy/OrderedSpeechQueue.swift
+  s_486ac9b43e9dfe::t_0e2691dbc88d3d 15-27,29-35,67-68,81,85,89,96,98,174
+  s_486ac9b43e9dfe::t_65a41396c36eff 36-38,120-121,123
+  s_486ac9b43e9dfe::t_994e3ba8f4f599 112-119,122
+  s_486ac9b43e9dfe::t_ca1584c310a39e 1-14,28,39-66,69-80,82-84,86-88,90-95,97,99-111,124-173
+Package.swift
+  s_486ac9b43e9dfe::t_0e2691dbc88d3d 27,38
+leanring-buddy/ElevenLabsTTSClient.swift
+  s_486ac9b43e9dfe::t_241d899dc0b9ad 5-8,14-17,19-22,25-27,29,33-53,64-143,173-177,179-193,196-212,215-220,222-245
+  s_486ac9b43e9dfe::t_994e3ba8f4f599 18,23-24,221
+leanring-buddyTests/OrderedSpeechQueueTests.swift
+  s_486ac9b43e9dfe::t_65a41396c36eff 180,190-226
+  s_486ac9b43e9dfe::t_0e2691dbc88d3d 1-179,181-189,227-259
+leanring-buddy/CompanionManager.swift
+  s_486ac9b43e9dfe::t_50c8c2d5b715c9 506-509,722-726,728
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "d5835e584a8daebf8d08f103e345b69076d3d66d",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
