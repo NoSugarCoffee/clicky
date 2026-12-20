@@ -103,7 +103,7 @@ nonisolated extension ExplanationSegment: Decodable {
         }
 
         for shape in segment.shapes {
-            if let screenNumber = shape.screenNumber, !(1...screenCount).contains(screenNumber) {
+            if let screenNumber = shape.screenNumber, screenNumber < 1 || screenNumber > screenCount {
                 throw ExplanationLineDecodingError(
                     lineNumber: line.lineNumber,
                     rawLine: line.text,

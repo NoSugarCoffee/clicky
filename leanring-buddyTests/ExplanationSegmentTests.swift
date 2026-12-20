@@ -130,6 +130,15 @@ struct ExplanationSegmentDecodingTests {
         }
     }
 
+    @Test func shapeNamingAScreenFailsToDecodeWhenNoScreenshotWasSent() {
+        #expect(throws: ExplanationLineDecodingError.self) {
+            try decodeSegment(
+                #"{"say":"look.","shapes":[{"type":"ring","center":[285,11],"radius":18,"screen":1}]}"#,
+                screenCount: 0
+            )
+        }
+    }
+
     @Test func decodingErrorCarriesLineNumberAndRawLine() {
         let rawLine = #"{"say":"look.","shapes":[{"type":"sparkle"}]}"#
 
