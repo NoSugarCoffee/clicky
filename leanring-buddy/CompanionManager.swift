@@ -717,6 +717,10 @@ final class CompanionManager: ObservableObject {
             }
         )
 
+        // An interrupted answer must not finish the speech queue, which by
+        // now belongs to whatever the user does next.
+        try Task.checkCancellation()
+
         let unterminatedFinalLine = ExplanationLineSplitter.unterminatedFinalLine(
             inAccumulatedText: streamedReply.text,
             after: answerProgress.replyLineCursor
@@ -749,6 +753,12 @@ final class CompanionManager: ObservableObject {
         screenCaptures: [CompanionScreenCapture],
         answerProgress: ExplanationAnswerProgress
     ) throws {
+        // Interrupting an answer cancels its task and resets the speech queue,
+        // but a reply line that had already arrived is still handed to this
+        // task afterwards. Without this check that line would be spoken and
+        // drawn over the user's next question.
+        try Task.checkCancellation()
+
         let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count)
         answerProgress.decodedSegments.append(segment)
 
