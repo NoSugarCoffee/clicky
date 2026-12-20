@@ -383,13 +383,19 @@ struct BlueCursorView: View {
             }
 
             // Only navigate if the target is on THIS screen
-            guard screenFrame.contains(CGPoint(x: displayFrame.midX, y: displayFrame.midY))
-                  || displayFrame == screenFrame else {
+            guard isOnThisScreen(elementDisplayFrame: displayFrame) else {
                 return
             }
 
             startNavigatingToElement(screenLocation: screenLocation)
         }
+    }
+
+    /// Whether a detected element whose display has this frame belongs to
+    /// the screen this view covers.
+    private func isOnThisScreen(elementDisplayFrame: CGRect) -> Bool {
+        screenFrame.contains(CGPoint(x: elementDisplayFrame.midX, y: elementDisplayFrame.midY))
+            || elementDisplayFrame == screenFrame
     }
 
     /// Whether the buddy triangle should be visible on this screen.
@@ -679,7 +685,16 @@ struct BlueCursorView: View {
         navigationBubbleText = ""
         navigationBubbleOpacity = 0.0
         navigationBubbleScale = 1.0
-        companionManager.clearDetectedElementLocation()
+
+        // The detected element is shared by every screen's view. An answer can
+        // point on this screen and then on another one while this buddy is
+        // still on its way back, so only the screen the current target is on
+        // clears it. Otherwise this would end the other screen's pointing
+        // early and let the transient overlay hide while it is still going.
+        if let currentTargetDisplayFrame = companionManager.detectedElementDisplayFrame,
+           isOnThisScreen(elementDisplayFrame: currentTargetDisplayFrame) {
+            companionManager.clearDetectedElementLocation()
+        }
     }
 
     // MARK: - Welcome Animation
