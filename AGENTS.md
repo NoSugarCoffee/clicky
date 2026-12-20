@@ -107,6 +107,11 @@ npx wrangler deploy
 
 # Local dev (create worker/.dev.vars with your keys)
 npx wrangler dev
+
+# Local dev behind an HTTP proxy: wrangler dev sends the Worker's own fetches
+# without HTTPS_PROXY, so OpenRouter can refuse Claude by region (403).
+# This routes them through the proxy instead (scripts/dev-through-proxy.mjs).
+HTTPS_PROXY=<proxy URL> npm run dev:proxy
 ```
 
 ## Code Style & Conventions
