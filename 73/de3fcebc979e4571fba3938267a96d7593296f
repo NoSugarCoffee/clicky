@@ -1,0 +1,22 @@
+docs/superpowers/specs/2026-12-20-screen-drawing-design.md
+  s_486ac9b43e9dfe::t_f68c9f2e3f7ec7 5,13,15,38-39,41,55-57,67-68,70,83,90-92,96,100,102,106,108-111,113,117,119-122,124-128,132,139-141,143,147,149,151-156,160-164,171,173,175-177,183-186,190-191,194-197,200,202-214,220,222-228,239
+AGENTS.md
+  s_486ac9b43e9dfe::t_f9ae1c301ebf12 8,19,22-24,52-58,65,68-74,82-83,85,109-122
+  s_486ac9b43e9dfe::t_37e0dcd1d135c4 92-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "73de3fcebc979e4571fba3938267a96d7593296f",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
