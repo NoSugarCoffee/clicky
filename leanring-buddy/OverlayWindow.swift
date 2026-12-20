@@ -773,6 +773,21 @@ private struct BlueCursorSpinnerView: View {
     }
 }
 
+/// Picks the shapes that belong to one screen out of everything the
+/// companion is drawing and hands them to that screen's drawing view.
+private struct ScreenDrawingLayer: View {
+    let screenFrame: CGRect
+    @ObservedObject var companionManager: CompanionManager
+
+    var body: some View {
+        ScreenDrawingOverlayView(
+            visibleDrawingShapes: companionManager.visibleDrawingShapes.filter { visibleDrawingShape in
+                visibleDrawingShape.displayFrame == screenFrame
+            }
+        )
+    }
+}
+
 // Manager for overlay windows — creates one per screen so the cursor
 // buddy seamlessly follows the cursor across multiple monitors.
 @MainActor
@@ -792,10 +807,15 @@ class OverlayWindowManager {
         for screen in screens {
             let window = OverlayWindow(screen: screen)
 
+            // The drawing layer is a background of the cursor view so it shares
+            // that view's bounds exactly and always sits beneath the cursor.
             let contentView = BlueCursorView(
                 screenFrame: screen.frame,
                 isFirstAppearance: isFirstAppearance,
                 companionManager: companionManager
+            )
+            .background(
+                ScreenDrawingLayer(screenFrame: screen.frame, companionManager: companionManager)
             )
 
             let hostingView = NSHostingView(rootView: contentView)

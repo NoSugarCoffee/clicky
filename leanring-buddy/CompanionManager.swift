@@ -43,6 +43,11 @@ final class CompanionManager: ObservableObject {
     /// BlueCursorView uses this instead of a random pointer phrase.
     @Published var detectedElementBubbleText: String?
 
+    /// The shapes drawn on screen for the answer being spoken, across all
+    /// screens. Each screen's overlay draws the ones whose display frame is
+    /// its own.
+    @Published private(set) var visibleDrawingShapes: [VisibleDrawingShape] = []
+
     // MARK: - Onboarding Video State (shared across all screen overlays)
 
     @Published var onboardingVideoPlayer: AVPlayer?
