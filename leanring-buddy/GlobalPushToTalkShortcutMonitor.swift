@@ -14,6 +14,11 @@ import Foundation
 
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
+    /// Fires once per physical Escape press. The tap is listen-only, so the
+    /// frontmost app still receives the key.
+    let escapeKeyPressPublisher = PassthroughSubject<Void, Never>()
+
+    private static let escapeKeyCode: UInt16 = 53
 
     private var globalEventTap: CFMachPort?
     private var globalEventTapRunLoopSource: CFRunLoopSource?
@@ -109,6 +114,11 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let isKeyRepeatFromHoldingTheKey = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if eventType == .keyDown && eventKeyCode == Self.escapeKeyCode && !isKeyRepeatFromHoldingTheKey {
+            escapeKeyPressPublisher.send()
+        }
+
         let shortcutTransition = BuddyPushToTalkShortcut.shortcutTransition(
             for: eventType,
             keyCode: eventKeyCode,

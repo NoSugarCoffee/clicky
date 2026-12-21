@@ -165,6 +165,12 @@ struct BlueCursorView: View {
     /// Only during the return flight can cursor movement cancel the animation.
     @State private var isReturningToCursor: Bool = false
 
+    /// Counts how many times the buddy has started pointing. An answer can
+    /// send the buddy to a second element while it is still pointing at the
+    /// first, and the first pointing's delayed "fly back" must not cut the
+    /// second one short, so each pointing only acts on its own number.
+    @State private var pointingSessionNumber: Int = 0
+
     // MARK: - Onboarding Video Layout
 
     private let onboardingVideoPlayerWidth: CGFloat = 330
@@ -377,13 +383,19 @@ struct BlueCursorView: View {
             }
 
             // Only navigate if the target is on THIS screen
-            guard screenFrame.contains(CGPoint(x: displayFrame.midX, y: displayFrame.midY))
-                  || displayFrame == screenFrame else {
+            guard isOnThisScreen(elementDisplayFrame: displayFrame) else {
                 return
             }
 
             startNavigatingToElement(screenLocation: screenLocation)
         }
+    }
+
+    /// Whether a detected element whose display has this frame belongs to
+    /// the screen this view covers.
+    private func isOnThisScreen(elementDisplayFrame: CGRect) -> Bool {
+        screenFrame.contains(CGPoint(x: elementDisplayFrame.midX, y: elementDisplayFrame.midY))
+            || elementDisplayFrame == screenFrame
     }
 
     /// Whether the buddy triangle should be visible on this screen.
@@ -571,6 +583,8 @@ struct BlueCursorView: View {
     /// scale-in entrance and variable-speed character streaming.
     private func startPointingAtElement() {
         buddyNavigationMode = .pointingAtTarget
+        pointingSessionNumber += 1
+        let thisPointingSessionNumber = pointingSessionNumber
 
         // Rotate back to default pointer angle now that we've arrived
         triangleRotationDegrees = -35.0
@@ -590,10 +604,12 @@ struct BlueCursorView: View {
         streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
             // All characters streamed — hold for 3 seconds, then fly back
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                guard self.buddyNavigationMode == .pointingAtTarget,
+                      self.pointingSessionNumber == thisPointingSessionNumber else { return }
                 self.navigationBubbleOpacity = 0.0
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                    guard self.buddyNavigationMode == .pointingAtTarget,
+                          self.pointingSessionNumber == thisPointingSessionNumber else { return }
                     self.startFlyingBackToCursor()
                 }
             }
@@ -669,7 +685,16 @@ struct BlueCursorView: View {
         navigationBubbleText = ""
         navigationBubbleOpacity = 0.0
         navigationBubbleScale = 1.0
-        companionManager.clearDetectedElementLocation()
+
+        // The detected element is shared by every screen's view. An answer can
+        // point on this screen and then on another one while this buddy is
+        // still on its way back, so only the screen the current target is on
+        // clears it. Otherwise this would end the other screen's pointing
+        // early and let the transient overlay hide while it is still going.
+        if let currentTargetDisplayFrame = companionManager.detectedElementDisplayFrame,
+           isOnThisScreen(elementDisplayFrame: currentTargetDisplayFrame) {
+            companionManager.clearDetectedElementLocation()
+        }
     }
 
     // MARK: - Welcome Animation
@@ -773,6 +798,21 @@ private struct BlueCursorSpinnerView: View {
     }
 }
 
+/// Picks the shapes that belong to one screen out of everything the
+/// companion is drawing and hands them to that screen's drawing view.
+private struct ScreenDrawingLayer: View {
+    let screenFrame: CGRect
+    @ObservedObject var companionManager: CompanionManager
+
+    var body: some View {
+        ScreenDrawingOverlayView(
+            visibleDrawingShapes: companionManager.visibleDrawingShapes.filter { visibleDrawingShape in
+                visibleDrawingShape.displayFrame == screenFrame
+            }
+        )
+    }
+}
+
 // Manager for overlay windows — creates one per screen so the cursor
 // buddy seamlessly follows the cursor across multiple monitors.
 @MainActor
@@ -792,10 +832,15 @@ class OverlayWindowManager {
         for screen in screens {
             let window = OverlayWindow(screen: screen)
 
+            // The drawing layer is a background of the cursor view so it shares
+            // that view's bounds exactly and always sits beneath the cursor.
             let contentView = BlueCursorView(
                 screenFrame: screen.frame,
                 isFirstAppearance: isFirstAppearance,
                 companionManager: companionManager
+            )
+            .background(
+                ScreenDrawingLayer(screenFrame: screen.frame, companionManager: companionManager)
             )
 
             let hostingView = NSHostingView(rootView: contentView)

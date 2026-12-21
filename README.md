@@ -37,7 +37,7 @@ An [OpenRouter API key](https://openrouter.ai/settings/keys) covers transcriptio
 1. In the `worker` directory, run `npm ci`. Create `worker/.dev.vars` with `OPENROUTER_API_KEY=<your key>`. The Worker uses this key for chat and speech when it is present.
 2. From `worker`, run `npx wrangler dev --local --ip 127.0.0.1 --port 8787`. Keep the Worker on loopback because the app-facing routes have no authentication. If OpenRouter answers chat with 403 "This model is not available in your region" and you reach the internet through an HTTP proxy, run `HTTPS_PROXY=<proxy URL> npm run dev:proxy` instead: `wrangler dev` sends the Worker's own requests without the proxy, and `dev:proxy` routes them through it on the same port.
 3. Set `WorkerBaseURL` to `http://127.0.0.1:8787` and `VoiceTranscriptionProvider` to `openrouter` in `leanring-buddy/Info.plist`.
-4. [Build and run in Xcode](#4-open-in-xcode-and-run). Hold Control+Option to talk. Clicky uploads the recording for transcription when you release the keys.
+4. [Build and run in Xcode](#4-open-in-xcode-and-run). Hold Control+Option to talk. Clicky uploads the recording for transcription when you release the keys. Press Escape to stop Clicky while it is listening, thinking or answering.
 
 The model picker uses Claude Sonnet 4.6 and Opus 4.6 through OpenRouter. The defaults for speech are Whisper Large V3 Turbo for transcription and Eleven Flash v2.5 with the George voice for playback. Set `OPENROUTER_TRANSCRIPTION_MODEL`, `OPENROUTER_TTS_MODEL`, or `OPENROUTER_TTS_VOICE` in `worker/.dev.vars` to override those defaults. Choose a speech model and voice that support MP3 playback.
 
