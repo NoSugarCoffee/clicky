@@ -51,6 +51,8 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 
 **Shared URLSession for AssemblyAI**: A single long-lived `URLSession` is shared across all AssemblyAI streaming sessions (owned by the provider, not the session). Creating and invalidating a URLSession per session corrupts the OS connection pool and causes "Socket is not connected" errors after a few rapid reconnections.
 
+**New AVAudioEngine Per Recording**: Each push-to-talk recording creates its own `AVAudioEngine`. An engine keeps the format of the input device it first saw, and after the default input changes (a headset connects or disconnects) installing a tap with that format raises an Objective-C exception that Swift cannot catch; the exception unwinds a main-actor task and the main queue stops running.
+
 **Transient Cursor Mode**: When "Show Clicky" is off, pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing and drawing), then fades it out automatically after 1 second of inactivity, once the answer's shapes have been cleared.
 
 **Speak-And-Draw Sync Without Timestamps**: The only signal that ties drawing to speech is "this segment's audio started playing". That works with any speech provider behind the Worker, including the OpenRouter path, which returns plain MP3 with no character timestamps. The cost is one TTS request per sentence and a possible short pause between sentences.
