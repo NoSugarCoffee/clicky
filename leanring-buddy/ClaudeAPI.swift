@@ -195,6 +195,12 @@ class ClaudeAPI {
                 stopReason = messageStopReason
             case .endOfStream:
                 break streamEvents
+            case .serverError(let message):
+                throw NSError(
+                    domain: "ClaudeAPI",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "The reply stream ended with a server error: \(message)"]
+                )
             case .ignored:
                 continue
             }

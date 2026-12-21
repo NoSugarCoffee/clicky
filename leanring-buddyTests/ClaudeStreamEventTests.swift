@@ -33,6 +33,14 @@ struct ClaudeStreamEventTests {
         #expect(event == .messageStopped(.other("end_turn")))
     }
 
+    @Test func errorEventCarriesTheServersMessage() {
+        let event = ClaudeStreamEvent(
+            serverSentEventLine: #"data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
+        )
+
+        #expect(event == .serverError(message: "Overloaded"))
+    }
+
     @Test func doneMarkerEndsTheStream() {
         #expect(ClaudeStreamEvent(serverSentEventLine: "data: [DONE]") == .endOfStream)
     }

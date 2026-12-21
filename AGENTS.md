@@ -16,7 +16,7 @@ All API keys live on a Cloudflare Worker proxy — nothing sensitive ships in th
 - **Pattern**: MVVM with `@StateObject` / `@Published` state management
 - **AI Chat**: Claude (Sonnet 4.6 default, Opus 4.6 optional) via Cloudflare Worker proxy with SSE streaming
 - **Speech-to-Text**: OpenRouter buffered WAV upload or AssemblyAI real-time streaming (`u3-rt-pro` model) via websocket, with OpenAI and Apple Speech as fallbacks
-- **Text-to-Speech**: ElevenLabs (`eleven_flash_v2_5` model) via Cloudflare Worker proxy. An answer is spoken as an ordered queue of segments: speech is requested for up to two segments at a time and played back strictly in order (`OrderedSpeechQueue` decides, `ElevenLabsTTSClient` plays).
+- **Text-to-Speech**: ElevenLabs (`eleven_flash_v2_5` model), or OpenRouter's speech route when the Worker has `OPENROUTER_API_KEY`, via Cloudflare Worker proxy. An answer is spoken as an ordered queue of segments: speech is requested for up to two segments at a time and played back strictly in order (`OrderedSpeechQueue` decides, `ElevenLabsTTSClient` plays).
 - **Screen Capture**: ScreenCaptureKit (macOS 14.2+), multi-monitor support
 - **Voice Input**: Push-to-talk via `AVAudioEngine` + pluggable transcription-provider layer. System-wide keyboard shortcut via listen-only CGEvent tap.
 - **Explanation Segments**: Claude replies in JSON Lines. Each line is one explanation segment: `{"say": ..., "shapes": [...]}`. Lines are decoded as they stream in (`ExplanationSegment.swift`), each `say` is queued for speech, and a segment's shapes appear at the moment its audio starts playing. The prompt for this protocol lives in `ExplanationProtocolPrompt.swift`.
@@ -82,7 +82,7 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
 | `GlobalPushToTalkShortcutMonitor.swift` | ~142 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions and Escape presses. |
 | `ClaudeAPI.swift` | ~284 | Claude vision API client with streaming (SSE) and non-streaming modes. The streaming call reports the reply's stop reason and lets its text callback abort the stream. TLS warmup optimization, image MIME detection, conversation history support. |
-| `ClaudeStreamEvent.swift` | ~75 | Pure parser for one line of the Anthropic-format SSE stream: text deltas, the stop reason, and the end marker. |
+| `ClaudeStreamEvent.swift` | ~75 | Pure parser for one line of the Anthropic-format SSE stream: text deltas, the stop reason, a server error, and the end marker. |
 | `OpenAIAPI.swift` | ~142 | OpenAI GPT vision API client. |
 | `ElevenLabsTTSClient.swift` | ~247 | ElevenLabs TTS client. Takes an answer's segments one at a time, fetches their speech through the Worker proxy, and plays them in order via `AVAudioPlayer`, driven by `OrderedSpeechQueue`. Reports when each segment starts playing, lets the caller await the end of the queue or its failure, and exposes `isPlaying` for transient cursor scheduling. |
 | `ElementLocationDetector.swift` | ~335 | Detects UI element locations in screenshots for cursor pointing. |

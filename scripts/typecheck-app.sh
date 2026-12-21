@@ -13,14 +13,14 @@ repository_root_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 find_newest_built_derived_data_directory() {
     local candidate_directory
-    # ls -t sorts newest first; the glob has no spaces because Xcode names
-    # these directories <project>-<hash>.
-    for candidate_directory in $(ls -dt "$HOME"/Library/Developer/Xcode/DerivedData/leanring-buddy-* 2>/dev/null); do
+    # ls -t sorts newest first. Read line by line so a home directory with
+    # spaces in its path stays one candidate.
+    while IFS= read -r candidate_directory; do
         if [[ -e "$candidate_directory/Build/Products/Debug/PostHog.swiftmodule" ]]; then
-            echo "$candidate_directory"
+            printf '%s\n' "$candidate_directory"
             return 0
         fi
-    done
+    done < <(ls -dt "$HOME"/Library/Developer/Xcode/DerivedData/leanring-buddy-* 2>/dev/null)
     return 1
 }
 
@@ -45,7 +45,7 @@ cd "$repository_root_directory"
 
 xcrun swiftc -typecheck \
     -sdk "$(xcrun --show-sdk-path)" \
-    -target arm64-apple-macos14.2 \
+    -target "$(uname -m)-apple-macos14.2" \
     -swift-version 5 \
     -module-name Clicky \
     -D DEBUG \

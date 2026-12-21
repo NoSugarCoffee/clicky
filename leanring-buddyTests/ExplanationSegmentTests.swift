@@ -167,7 +167,7 @@ struct ExplanationSegmentDecodingTests {
         let historyLines = historyText.split(separator: "\n").map(String.init)
         #expect(historyLines.count == 2)
         #expect(!historyText.contains("shapes"))
-        #expect(!historyText.contains("ring"))
+        #expect(!historyText.contains("\"type\""))
         let decodedSegments = try historyLines.map { historyLine in try decodeSegment(historyLine) }
         #expect(decodedSegments == [
             ExplanationSegment(say: "see that \"source control\" menu up top?", shapes: []),

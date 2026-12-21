@@ -23,6 +23,9 @@ nonisolated enum ClaudeStreamEvent: Equatable {
     case textDelta(String)
     case messageStopped(ClaudeStopReason)
     case endOfStream
+    /// The server gave up partway through the reply, for example when the
+    /// model is overloaded. No more text follows.
+    case serverError(message: String)
     /// A line the app has no use for: event names, pings, block boundaries,
     /// deltas that are not text, and anything that is not JSON.
     case ignored
@@ -40,8 +43,13 @@ nonisolated enum ClaudeStreamEvent: Equatable {
             }
         }
 
+        struct ServerError: Decodable {
+            let message: String
+        }
+
         let type: String
         let delta: Delta?
+        let error: ServerError?
     }
 
     init(serverSentEventLine: String) {
@@ -59,6 +67,11 @@ nonisolated enum ClaudeStreamEvent: Equatable {
 
         guard let payload = try? JSONDecoder().decode(Payload.self, from: Data(payloadText.utf8)) else {
             self = .ignored
+            return
+        }
+
+        if payload.type == "error", let serverError = payload.error {
+            self = .serverError(message: serverError.message)
             return
         }
 

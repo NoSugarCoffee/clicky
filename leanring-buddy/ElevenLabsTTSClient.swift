@@ -244,4 +244,13 @@ extension ElevenLabsTTSClient: AVAudioPlayerDelegate {
             self.playbackEnded(ofAudioPlayerWithIdentifier: audioPlayerIdentifier, successfully: flag)
         }
     }
+
+    // AVAudioPlayer does not promise a did-finish callback after a decode
+    // error, and without one the queue would wait on this segment forever.
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        let audioPlayerIdentifier = ObjectIdentifier(player)
+        Task { @MainActor in
+            self.playbackEnded(ofAudioPlayerWithIdentifier: audioPlayerIdentifier, successfully: false)
+        }
+    }
 }
