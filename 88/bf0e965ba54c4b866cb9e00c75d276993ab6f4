@@ -1,0 +1,21 @@
+leanring-buddy/BuddyDictationManager.swift
+  s_486ac9b43e9dfe::t_424a1483f70a40 266,549-554
+AGENTS.md
+  s_486ac9b43e9dfe::t_b68112835c7ffb 54-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "88bf0e965ba54c4b866cb9e00c75d276993ab6f4",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
