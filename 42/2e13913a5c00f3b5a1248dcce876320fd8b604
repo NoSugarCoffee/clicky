@@ -1,0 +1,32 @@
+leanring-buddyTests/ClaudeStreamEventTests.swift
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 36-43
+leanring-buddyTests/ExplanationSegmentTests.swift
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 170
+leanring-buddy/ClaudeStreamEvent.swift
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 26-28,46-49,52,73-74
+AGENTS.md
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 19
+  s_486ac9b43e9dfe::t_f0bfd96feda6fa 85
+leanring-buddy/ElevenLabsTTSClient.swift
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 247-255
+scripts/typecheck-app.sh
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 16-18,20,23,48
+leanring-buddy/ClaudeAPI.swift
+  s_486ac9b43e9dfe::t_ac3d4fd6e8605b 198-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "422e13913a5c00f3b5a1248dcce876320fd8b604",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
