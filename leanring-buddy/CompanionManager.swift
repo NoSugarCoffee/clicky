@@ -94,6 +94,7 @@ final class CompanionManager: ObservableObject {
     private var currentResponseTask: Task<Void, Never>?
 
     private var shortcutTransitionCancellable: AnyCancellable?
+    private var escapeKeyPressCancellable: AnyCancellable?
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var dictationErrorCancellable: AnyCancellable?
@@ -189,6 +190,7 @@ final class CompanionManager: ObservableObject {
             .sink { [weak self] message in self?.showResponse(message) }
         bindAudioPowerLevel()
         bindShortcutTransitions()
+        bindEscapeKeyPresses()
         // Eagerly touch the Claude API so its TLS warmup handshake completes
         // well before the onboarding demo fires at ~40s into the video.
         _ = claudeAPI
@@ -315,6 +317,7 @@ final class CompanionManager: ObservableObject {
         currentResponseTask?.cancel()
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
+        escapeKeyPressCancellable?.cancel()
         voiceStateCancellable?.cancel()
         audioPowerCancellable?.cancel()
         accessibilityCheckTimer?.invalidate()
@@ -510,16 +513,7 @@ final class CompanionManager: ObservableObject {
             // Dismiss the menu bar panel so it doesn't cover the screen
             NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
 
-            // Cancel any in-progress response and TTS from a previous utterance
-            currentResponseTask?.cancel()
-            elevenLabsTTSClient.stopPlayback()
-            responseOverlayManager.hideOverlay()
-            clearDetectedElementLocation()
-            clearVisibleDrawingShapes()
-            // A cancelled response task leaves the voice state as it is, and
-            // the dictation observer leaves .responding alone, so without this
-            // the listening waveform would not appear for the new utterance.
-            voiceState = .idle
+            stopAnswerInProgress()
 
             // Dismiss the onboarding prompt if it's showing
             if showOnboardingPrompt {
@@ -562,6 +556,43 @@ final class CompanionManager: ObservableObject {
         case .none:
             break
         }
+    }
+
+    private func bindEscapeKeyPresses() {
+        escapeKeyPressCancellable = globalPushToTalkShortcutMonitor
+            .escapeKeyPressPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                self?.cancelCurrentInteraction()
+            }
+    }
+
+    /// Escape drops whatever Clicky is doing: a recording is discarded
+    /// without being sent, and an answer stops mid-sentence.
+    private func cancelCurrentInteraction() {
+        // The onboarding video drives the cursor itself; Escape leaves it alone,
+        // the same way push-to-talk does.
+        guard !showOnboardingVideo else { return }
+
+        pendingKeyboardShortcutStartTask?.cancel()
+        pendingKeyboardShortcutStartTask = nil
+        buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
+        stopAnswerInProgress()
+        scheduleTransientHideIfNeeded()
+    }
+
+    /// Cancels any in-progress response and TTS, and takes its text, pointing
+    /// target and shapes off the screen.
+    private func stopAnswerInProgress() {
+        currentResponseTask?.cancel()
+        elevenLabsTTSClient.stopPlayback()
+        responseOverlayManager.hideOverlay()
+        clearDetectedElementLocation()
+        clearVisibleDrawingShapes()
+        // A cancelled response task leaves the voice state as it is, and
+        // the dictation observer leaves .responding alone, so without this
+        // the listening waveform would not appear for the next utterance.
+        voiceState = .idle
     }
 
     // MARK: - AI Response Pipeline

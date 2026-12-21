@@ -47,6 +47,8 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 
 **Global Push-To-Talk Shortcut**: Background push-to-talk uses a listen-only `CGEvent` tap instead of an AppKit global monitor so modifier-based shortcuts like `ctrl + option` are detected more reliably while the app is running in the background.
 
+**Escape Cancels The Interaction**: The same event tap reports Escape presses. Escape discards a recording without sending it, cancels a pending or playing answer, stops the speech and clears the pointing target and shapes. The tap is listen-only, so the frontmost app also receives the key.
+
 **Shared URLSession for AssemblyAI**: A single long-lived `URLSession` is shared across all AssemblyAI streaming sessions (owned by the provider, not the session). Creating and invalidating a URLSession per session corrupts the OS connection pool and causes "Socket is not connected" errors after a few rapid reconnections.
 
 **Transient Cursor Mode**: When "Show Clicky" is off, pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing and drawing), then fades it out automatically after 1 second of inactivity, once the answer's shapes have been cleared.
@@ -78,7 +80,7 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 | `BufferedAudioTranscriptionProvider.swift` | ~317 | Push-to-talk WAV upload for OpenAI or the local OpenRouter Worker. |
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
-| `GlobalPushToTalkShortcutMonitor.swift` | ~132 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
+| `GlobalPushToTalkShortcutMonitor.swift` | ~142 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions and Escape presses. |
 | `ClaudeAPI.swift` | ~284 | Claude vision API client with streaming (SSE) and non-streaming modes. The streaming call reports the reply's stop reason and lets its text callback abort the stream. TLS warmup optimization, image MIME detection, conversation history support. |
 | `ClaudeStreamEvent.swift` | ~75 | Pure parser for one line of the Anthropic-format SSE stream: text deltas, the stop reason, and the end marker. |
 | `OpenAIAPI.swift` | ~142 | OpenAI GPT vision API client. |
