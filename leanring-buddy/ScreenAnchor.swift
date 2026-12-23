@@ -158,21 +158,49 @@ nonisolated enum ScreenAnchorAccessibilitySelection {
         return nonBlankName ?? ""
     }
 
-    /// An element outside its own window is scrolled or clipped out of view,
-    /// and one whose center lies under a window in front of its own is
-    /// covered. Menu bar items have no window and pass nil for it.
-    static func isVisible(
-        elementFrameInGlobalTopLeftPoints: CGRect,
-        ownWindowFrameInGlobalTopLeftPoints: CGRect?,
-        framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect]
-    ) -> Bool {
-        if let ownWindowFrameInGlobalTopLeftPoints,
-           !elementFrameInGlobalTopLeftPoints.intersects(ownWindowFrameInGlobalTopLeftPoints) {
-            return false
+    /// The part of the screen where an element's descendants can show: its
+    /// window's frame, narrowed by every scroll area on the way down. Web
+    /// areas and scroll views report real frames for content scrolled out of
+    /// their viewport, so only a scroll area's own frame tells what is seen.
+    static func visibleClipForChildren(
+        ofElementWithRole role: String?,
+        elementFrameInGlobalTopLeftPoints: CGRect?,
+        visibleClipOfElementInGlobalTopLeftPoints: CGRect
+    ) -> CGRect {
+        guard role == "AXScrollArea", let elementFrameInGlobalTopLeftPoints else {
+            return visibleClipOfElementInGlobalTopLeftPoints
         }
-        let elementCenter = CGPoint(x: elementFrameInGlobalTopLeftPoints.midX, y: elementFrameInGlobalTopLeftPoints.midY)
-        return !framesOfWindowsInFrontInGlobalTopLeftPoints.contains { windowFrame in windowFrame.contains(elementCenter) }
+        return visibleClipOfElementInGlobalTopLeftPoints.intersection(elementFrameInGlobalTopLeftPoints)
     }
+
+    static func isCenterInsideVisibleClip(
+        elementFrameInGlobalTopLeftPoints: CGRect,
+        visibleClipInGlobalTopLeftPoints: CGRect
+    ) -> Bool {
+        let elementCenter = CGPoint(x: elementFrameInGlobalTopLeftPoints.midX, y: elementFrameInGlobalTopLeftPoints.midY)
+        return visibleClipInGlobalTopLeftPoints.contains(elementCenter)
+    }
+
+    /// Whether a point is seen on the frontmost app rather than under another
+    /// window: the topmost window containing it must be one of that app's.
+    /// A point inside no listed window is not on the app either.
+    static func isPointOnFrontmostApplication(
+        pointInGlobalTopLeftPoints: CGPoint,
+        onScreenWindowsFrontToBack: [ScreenAnchorOnScreenWindow],
+        frontmostApplicationProcessIdentifier: Int32
+    ) -> Bool {
+        let topmostWindowContainingPoint = onScreenWindowsFrontToBack.first { onScreenWindow in
+            onScreenWindow.boundsInGlobalTopLeftPoints.contains(pointInGlobalTopLeftPoints)
+        }
+        return topmostWindowContainingPoint?.ownerProcessIdentifier == frontmostApplicationProcessIdentifier
+    }
+}
+
+/// A window from the system's on-screen window list, which covers every app.
+nonisolated struct ScreenAnchorOnScreenWindow: Equatable {
+    let ownerProcessIdentifier: Int32
+    /// The same global top-left points as accessibility frames.
+    let boundsInGlobalTopLeftPoints: CGRect
 }
 
 // MARK: - Building The Anchor List

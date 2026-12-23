@@ -143,8 +143,9 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
 
     private struct PendingElement {
         let element: AXUIElement
-        /// Index into the app's windows, front to back; nil for menu bar items.
-        let windowIndex: Int?
+        /// Where the element can be seen: its window's frame narrowed by its
+        /// scroll area ancestors. Nil for menu bar items, which are always seen.
+        let visibleClipInGlobalTopLeftPoints: CGRect?
     }
 
     private enum WalkEnd {
@@ -180,12 +181,17 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
         let walkDeadline = walkStartTime + timeBudget
         var problemDescriptions: [String] = []
 
+        let onScreenWindowsFrontToBack = currentOnScreenWindowsFrontToBack()
+        if onScreenWindowsFrontToBack.isEmpty {
+            problemDescriptions.append("on-screen window list empty, so no window elements can be listed")
+        }
+
         let applicationElement = AXUIElementCreateApplication(processIdentifier)
         AXUIElementSetMessagingTimeout(applicationElement, messagingTimeoutInSeconds)
 
         var menuBarItemElements: [AXUIElement] = []
         switch copyAttributeValue(kAXMenuBarAttribute, of: applicationElement) {
-        case .success(let menuBarValue):
+        case .success(let menuBarValue) where CFGetTypeID(menuBarValue) == AXUIElementGetTypeID():
             let menuBarElement = menuBarValue as! AXUIElement
             AXUIElementSetMessagingTimeout(menuBarElement, messagingTimeoutInSeconds)
             switch copyAttributeValue(kAXChildrenAttribute, of: menuBarElement) {
@@ -194,6 +200,8 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             case .failure(let accessibilityError):
                 problemDescriptions.append("menu bar items unreadable (AXError \(accessibilityError.rawValue))")
             }
+        case .success:
+            problemDescriptions.append("menu bar unreadable (not an accessibility element)")
         case .failure(let accessibilityError):
             problemDescriptions.append("menu bar unreadable (AXError \(accessibilityError.rawValue))")
         }
@@ -206,8 +214,7 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             problemDescriptions.append("windows unreadable (AXError \(accessibilityError.rawValue))")
         }
 
-        // Front to back, as kAXWindowsAttribute lists them, so an element can
-        // be checked against the windows in front of its own.
+        // Front to back, as kAXWindowsAttribute lists them.
         var onScreenWindows: [(element: AXUIElement, frameInGlobalTopLeftPoints: CGRect)] = []
         var minimizedWindowCount = 0
         var unreadableWindowCount = 0
@@ -230,14 +237,16 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
         // the menu bar and then the frontmost window are walked first: when
         // the budget runs out, what is left unvisited is what is furthest back.
         var pendingElements: [PendingElement] = []
-        for windowIndex in onScreenWindows.indices.reversed() {
-            pendingElements.append(PendingElement(element: onScreenWindows[windowIndex].element, windowIndex: windowIndex))
+        for onScreenWindow in onScreenWindows.reversed() {
+            pendingElements.append(PendingElement(
+                element: onScreenWindow.element,
+                visibleClipInGlobalTopLeftPoints: onScreenWindow.frameInGlobalTopLeftPoints
+            ))
         }
         for menuBarItemElement in menuBarItemElements.reversed() {
-            pendingElements.append(PendingElement(element: menuBarItemElement, windowIndex: nil))
+            pendingElements.append(PendingElement(element: menuBarItemElement, visibleClipInGlobalTopLeftPoints: nil))
         }
 
-        let onScreenWindowFrames = onScreenWindows.map { onScreenWindow in onScreenWindow.frameInGlobalTopLeftPoints }
         var candidates: [ScreenAnchorCandidate] = []
         var visitedElementCount = 0
         var unreadableElementCount = 0
@@ -267,15 +276,26 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             // A menu bar item's only child is its menu, which is off screen
             // while closed.
             if elementAttributes.role != kAXMenuBarItemRole {
+                let visibleClipForChildren = pendingElement.visibleClipInGlobalTopLeftPoints.map { visibleClipOfElement in
+                    ScreenAnchorAccessibilitySelection.visibleClipForChildren(
+                        ofElementWithRole: elementAttributes.role,
+                        elementFrameInGlobalTopLeftPoints: elementAttributes.frameInGlobalTopLeftPoints,
+                        visibleClipOfElementInGlobalTopLeftPoints: visibleClipOfElement
+                    )
+                }
                 for childElement in elementAttributes.children.reversed() {
-                    pendingElements.append(PendingElement(element: childElement, windowIndex: pendingElement.windowIndex))
+                    pendingElements.append(PendingElement(
+                        element: childElement,
+                        visibleClipInGlobalTopLeftPoints: visibleClipForChildren
+                    ))
                 }
             }
 
             if let candidate = controlCandidate(
                 forElementAttributes: elementAttributes,
-                windowIndex: pendingElement.windowIndex,
-                onScreenWindowFrames: onScreenWindowFrames,
+                visibleClipInGlobalTopLeftPoints: pendingElement.visibleClipInGlobalTopLeftPoints,
+                onScreenWindowsFrontToBack: onScreenWindowsFrontToBack,
+                frontmostApplicationProcessIdentifier: processIdentifier,
                 screenCaptures: screenCaptures
             ) {
                 candidates.append(candidate)
@@ -301,6 +321,7 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             "\(unreadableElementCount) unreadable",
             "\(menuBarItemElements.count) menu bar items",
             "\(onScreenWindows.count) windows walked (\(minimizedWindowCount) minimized, \(unreadableWindowCount) unreadable)",
+            "\(onScreenWindowsFrontToBack.count) on-screen windows checked for overlap",
         ] + problemDescriptions
 
         return ScreenAnchorCandidateCollection(
@@ -311,8 +332,9 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
 
     private static func controlCandidate(
         forElementAttributes elementAttributes: ElementAttributes,
-        windowIndex: Int?,
-        onScreenWindowFrames: [CGRect],
+        visibleClipInGlobalTopLeftPoints: CGRect?,
+        onScreenWindowsFrontToBack: [ScreenAnchorOnScreenWindow],
+        frontmostApplicationProcessIdentifier: pid_t,
         screenCaptures: [CompanionScreenCapture]
     ) -> ScreenAnchorCandidate? {
         guard let role = elementAttributes.role,
@@ -333,16 +355,21 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             return nil
         }
 
-        let isVisible = ScreenAnchorAccessibilitySelection.isVisible(
-            elementFrameInGlobalTopLeftPoints: elementFrame,
-            ownWindowFrameInGlobalTopLeftPoints: windowIndex.map { windowIndex in onScreenWindowFrames[windowIndex] },
-            framesOfWindowsInFrontInGlobalTopLeftPoints: windowIndex.map { windowIndex in Array(onScreenWindowFrames[..<windowIndex]) } ?? []
-        )
-        guard isVisible else {
-            return nil
+        let elementCenter = CGPoint(x: elementFrame.midX, y: elementFrame.midY)
+        if let visibleClipInGlobalTopLeftPoints {
+            let isVisible = ScreenAnchorAccessibilitySelection.isCenterInsideVisibleClip(
+                elementFrameInGlobalTopLeftPoints: elementFrame,
+                visibleClipInGlobalTopLeftPoints: visibleClipInGlobalTopLeftPoints
+            ) && ScreenAnchorAccessibilitySelection.isPointOnFrontmostApplication(
+                pointInGlobalTopLeftPoints: elementCenter,
+                onScreenWindowsFrontToBack: onScreenWindowsFrontToBack,
+                frontmostApplicationProcessIdentifier: frontmostApplicationProcessIdentifier
+            )
+            guard isVisible else {
+                return nil
+            }
         }
 
-        let elementCenter = CGPoint(x: elementFrame.midX, y: elementFrame.midY)
         guard let screenCapture = screenCaptures.first(where: { screenCapture in
             screenCapture.displayFrameInGlobalTopLeftPoints.contains(elementCenter)
         }), let frameInScreenshotPixels = ScreenAnchorFrameConversion.screenshotPixelFrame(
@@ -362,6 +389,41 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             screenNumber: screenCapture.screenNumber,
             frameInScreenshotPixels: frameInScreenshotPixels
         )
+    }
+
+    /// Normal windows, floating windows, modal panels and the Dock. The menu
+    /// bar's layer and those above it are left out: menu bar items are not
+    /// checked for overlap, and nothing else of the app sits under them.
+    private static let coveringWindowLayers = 0..<24
+
+    /// Every app's on-screen windows, front to back, that can cover the
+    /// frontmost app. Clicky's own overlay and panel are left out because
+    /// they are left out of the screenshots too.
+    private static func currentOnScreenWindowsFrontToBack() -> [ScreenAnchorOnScreenWindow] {
+        guard let windowInfoList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return []
+        }
+        let clickyProcessIdentifier = ProcessInfo.processInfo.processIdentifier
+
+        return windowInfoList.compactMap { windowInfo -> ScreenAnchorOnScreenWindow? in
+            guard let windowLayer = windowInfo[kCGWindowLayer as String] as? Int,
+                  coveringWindowLayers.contains(windowLayer),
+                  let windowAlpha = windowInfo[kCGWindowAlpha as String] as? Double,
+                  windowAlpha > 0,
+                  let ownerProcessIdentifier = windowInfo[kCGWindowOwnerPID as String] as? Int32,
+                  ownerProcessIdentifier != clickyProcessIdentifier,
+                  let boundsDictionary = windowInfo[kCGWindowBounds as String] as? NSDictionary,
+                  let windowBounds = CGRect(dictionaryRepresentation: boundsDictionary as CFDictionary) else {
+                return nil
+            }
+            return ScreenAnchorOnScreenWindow(
+                ownerProcessIdentifier: ownerProcessIdentifier,
+                boundsInGlobalTopLeftPoints: windowBounds
+            )
+        }
     }
 
     /// One round trip to the app for all the attributes the walk needs. An

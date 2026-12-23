@@ -704,7 +704,14 @@ final class CompanionManager: ObservableObject {
         screenContextCapturedAtHotkeyRelease = nil
         let screenContext: CompanionScreenContext
         if let screenContextTask {
-            screenContext = try await screenContextTask.value
+            // Awaiting another task's value does not pass this task's
+            // cancellation on to it, so an interrupted answer would leave the
+            // capture and anchor collection running.
+            screenContext = try await withTaskCancellationHandler {
+                try await screenContextTask.value
+            } onCancel: {
+                screenContextTask.cancel()
+            }
         } else {
             screenContext = try await Self.captureScreenContext()
         }

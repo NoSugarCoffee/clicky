@@ -137,35 +137,97 @@ struct ScreenAnchorAccessibilitySelectionTests {
 
     private let windowFrame = CGRect(x: 100, y: 100, width: 800, height: 600)
 
-    @Test func elementInsideItsWindowAndUncoveredIsVisible() {
-        #expect(ScreenAnchorAccessibilitySelection.isVisible(
-            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 120, width: 60, height: 20),
-            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
-            framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect(x: 600, y: 400, width: 300, height: 300)]
+    @Test func scrollAreaNarrowsTheClipOfItsChildren() {
+        let clipForChildren = ScreenAnchorAccessibilitySelection.visibleClipForChildren(
+            ofElementWithRole: "AXScrollArea",
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 300, y: 50, width: 400, height: 300),
+            visibleClipOfElementInGlobalTopLeftPoints: windowFrame
+        )
+
+        #expect(clipForChildren == CGRect(x: 300, y: 100, width: 400, height: 250))
+    }
+
+    @Test(arguments: [
+        ("AXGroup", CGRect(x: 300, y: 50, width: 400, height: 300) as CGRect?),
+        ("AXWebArea", CGRect(x: 300, y: 50, width: 400, height: 300) as CGRect?),
+        ("AXScrollArea", nil as CGRect?),
+    ])
+    func otherElementsAndUnknownFramesKeepTheClip(role: String, elementFrame: CGRect?) {
+        let clipForChildren = ScreenAnchorAccessibilitySelection.visibleClipForChildren(
+            ofElementWithRole: role,
+            elementFrameInGlobalTopLeftPoints: elementFrame,
+            visibleClipOfElementInGlobalTopLeftPoints: windowFrame
+        )
+
+        #expect(clipForChildren == windowFrame)
+    }
+
+    @Test func elementScrolledOutOfItsScrollAreaIsOutsideTheClip() {
+        let scrollAreaClip = CGRect(x: 300, y: 100, width: 400, height: 250)
+
+        #expect(ScreenAnchorAccessibilitySelection.isCenterInsideVisibleClip(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 320, y: 300, width: 60, height: 20),
+            visibleClipInGlobalTopLeftPoints: scrollAreaClip
+        ))
+        // Its frame still overlaps the window, but it sits below the viewport.
+        #expect(!ScreenAnchorAccessibilitySelection.isCenterInsideVisibleClip(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 320, y: 360, width: 60, height: 20),
+            visibleClipInGlobalTopLeftPoints: scrollAreaClip
         ))
     }
 
-    @Test func elementOutsideItsWindowIsNotVisible() {
-        #expect(!ScreenAnchorAccessibilitySelection.isVisible(
-            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 800, width: 60, height: 20),
-            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
-            framesOfWindowsInFrontInGlobalTopLeftPoints: []
+    @Test func elementWhoseCenterIsJustOutsideTheClipIsOutside() {
+        #expect(!ScreenAnchorAccessibilitySelection.isCenterInsideVisibleClip(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 880, y: 120, width: 60, height: 20),
+            visibleClipInGlobalTopLeftPoints: windowFrame
         ))
     }
 
-    @Test func elementWhoseCenterIsUnderAWindowInFrontIsNotVisible() {
-        #expect(!ScreenAnchorAccessibilitySelection.isVisible(
-            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 120, width: 60, height: 20),
-            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
-            framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect(x: 140, y: 110, width: 300, height: 300)]
+    private let frontmostApplicationProcessIdentifier: Int32 = 501
+    private let terminalProcessIdentifier: Int32 = 777
+
+    @Test func pointOnTheFrontmostAppsTopmostWindowIsOnTheApp() {
+        #expect(ScreenAnchorAccessibilitySelection.isPointOnFrontmostApplication(
+            pointInGlobalTopLeftPoints: CGPoint(x: 150, y: 150),
+            onScreenWindowsFrontToBack: [
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: terminalProcessIdentifier, boundsInGlobalTopLeftPoints: CGRect(x: 600, y: 400, width: 300, height: 300)),
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: frontmostApplicationProcessIdentifier, boundsInGlobalTopLeftPoints: windowFrame),
+            ],
+            frontmostApplicationProcessIdentifier: frontmostApplicationProcessIdentifier
         ))
     }
 
-    @Test func menuBarItemNeedsNoWindow() {
-        #expect(ScreenAnchorAccessibilitySelection.isVisible(
-            elementFrameInGlobalTopLeftPoints: CGRect(x: 40, y: 0, width: 40, height: 24),
-            ownWindowFrameInGlobalTopLeftPoints: nil,
-            framesOfWindowsInFrontInGlobalTopLeftPoints: []
+    @Test func pointUnderAnotherAppsWindowIsNotOnTheApp() {
+        #expect(!ScreenAnchorAccessibilitySelection.isPointOnFrontmostApplication(
+            pointInGlobalTopLeftPoints: CGPoint(x: 700, y: 500),
+            onScreenWindowsFrontToBack: [
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: terminalProcessIdentifier, boundsInGlobalTopLeftPoints: CGRect(x: 600, y: 400, width: 300, height: 300)),
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: frontmostApplicationProcessIdentifier, boundsInGlobalTopLeftPoints: windowFrame),
+            ],
+            frontmostApplicationProcessIdentifier: frontmostApplicationProcessIdentifier
+        ))
+    }
+
+    @Test func pointUnderTheAppsOwnFrontWindowIsOnTheApp() {
+        // A second window of the same app covers the first; the point is on
+        // the app either way, and the front window's own elements are listed.
+        #expect(ScreenAnchorAccessibilitySelection.isPointOnFrontmostApplication(
+            pointInGlobalTopLeftPoints: CGPoint(x: 150, y: 150),
+            onScreenWindowsFrontToBack: [
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: frontmostApplicationProcessIdentifier, boundsInGlobalTopLeftPoints: CGRect(x: 120, y: 120, width: 200, height: 200)),
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: frontmostApplicationProcessIdentifier, boundsInGlobalTopLeftPoints: windowFrame),
+            ],
+            frontmostApplicationProcessIdentifier: frontmostApplicationProcessIdentifier
+        ))
+    }
+
+    @Test func pointInsideNoListedWindowIsNotOnTheApp() {
+        #expect(!ScreenAnchorAccessibilitySelection.isPointOnFrontmostApplication(
+            pointInGlobalTopLeftPoints: CGPoint(x: 2000, y: 150),
+            onScreenWindowsFrontToBack: [
+                ScreenAnchorOnScreenWindow(ownerProcessIdentifier: frontmostApplicationProcessIdentifier, boundsInGlobalTopLeftPoints: windowFrame),
+            ],
+            frontmostApplicationProcessIdentifier: frontmostApplicationProcessIdentifier
         ))
     }
 }
