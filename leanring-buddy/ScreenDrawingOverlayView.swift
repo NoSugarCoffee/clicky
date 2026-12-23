@@ -29,6 +29,9 @@ private enum ScreenDrawingStyle {
     static let spotlightFadeInDurationSeconds: Double = 0.4
     static let badgeDiameter: CGFloat = 24
     static let badgeFontSize: CGFloat = 13
+    /// How far a corner badge's center sits outside its frame's corner, as a
+    /// share of the badge's diameter.
+    static let badgeOutwardShareOfDiameter: CGFloat = 0.3
     /// Space between a frame and a label or badge placed beside it.
     static let tagGapBesideFrame: CGFloat = 6
     static let labelFontSize: CGFloat = 13
@@ -139,6 +142,7 @@ private struct DrawnShapeView: View {
         case .badge(let number, let placement):
             PlacedTagView(
                 placement: placement,
+                sideOfFrame: .onTopLeftCorner,
                 screenSize: visibleDrawingShape.displayFrame.size,
                 appearDelaySeconds: appearDelaySeconds
             ) {
@@ -183,6 +187,7 @@ private struct DrawnShapeView: View {
         case .label(let text, let placement):
             PlacedTagView(
                 placement: placement,
+                sideOfFrame: .belowOrAbove,
                 screenSize: visibleDrawingShape.displayFrame.size,
                 appearDelaySeconds: appearDelaySeconds
             ) {
@@ -313,11 +318,20 @@ private struct SpotlightView: View {
     }
 }
 
+/// Where a tag placed beside a frame goes. Controls usually sit in rows, so
+/// a tag to the side of one covers its neighbour; below a control there is
+/// usually room, and a badge on a corner marks its own control only.
+private enum TagSideOfFrame {
+    case belowOrAbove
+    case onTopLeftCorner
+}
+
 /// A label or badge that pops in at its placement: centered on a spot, or
-/// beside a frame, to its right unless that would leave the screen, then to
-/// its left. Either way it is kept inside the screen.
+/// beside a frame on the side its kind calls for. Either way it is kept
+/// inside the screen.
 private struct PlacedTagView<TagContent: View>: View {
     let placement: DrawingPlacement
+    let sideOfFrame: TagSideOfFrame
     let screenSize: CGSize
     let appearDelaySeconds: Double
     @ViewBuilder let tagContent: () -> TagContent
@@ -330,11 +344,19 @@ private struct PlacedTagView<TagContent: View>: View {
         case .at(let spot):
             return spot
         case .beside(let frame):
-            let centerXRightOfFrame = frame.maxX + ScreenDrawingStyle.tagGapBesideFrame + tagSize.width / 2
-            let fitsRightOfFrame = centerXRightOfFrame + tagSize.width / 2
-                <= screenSize.width - ScreenDrawingStyle.labelScreenEdgePadding
-            let centerXLeftOfFrame = frame.minX - ScreenDrawingStyle.tagGapBesideFrame - tagSize.width / 2
-            return CGPoint(x: fitsRightOfFrame ? centerXRightOfFrame : centerXLeftOfFrame, y: frame.midY)
+            switch sideOfFrame {
+            case .belowOrAbove:
+                let centerYBelowFrame = frame.maxY + ScreenDrawingStyle.tagGapBesideFrame + tagSize.height / 2
+                let fitsBelowFrame = centerYBelowFrame + tagSize.height / 2
+                    <= screenSize.height - ScreenDrawingStyle.labelScreenEdgePadding
+                let centerYAboveFrame = frame.minY - ScreenDrawingStyle.tagGapBesideFrame - tagSize.height / 2
+                return CGPoint(x: frame.midX, y: fitsBelowFrame ? centerYBelowFrame : centerYAboveFrame)
+            case .onTopLeftCorner:
+                // Mostly outside the frame, so the badge covers only the
+                // corner of its own control.
+                let outwardOffset = tagSize.width * ScreenDrawingStyle.badgeOutwardShareOfDiameter
+                return CGPoint(x: frame.minX - outwardOffset, y: frame.minY - outwardOffset)
+            }
         }
     }
 
