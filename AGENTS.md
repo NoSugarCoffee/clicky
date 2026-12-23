@@ -53,6 +53,8 @@ Worker vars: `ELEVENLABS_VOICE_ID`
 
 **New AVAudioEngine Per Recording**: Each push-to-talk recording creates its own `AVAudioEngine`. An engine keeps the format of the input device it first saw, and after the default input changes (a headset connects or disconnects) installing a tap with that format raises an Objective-C exception that Swift cannot catch; the exception unwinds a main-actor task and the main queue stops running.
 
+**Restart Capture When The Input Device Changes Mid-Recording**: macOS stops a running `AVAudioEngine` when its input device changes format and only posts `AVAudioEngineConfigurationChange`. A Bluetooth headset that has been idle does this at the start of a recording, because opening its microphone moves it from music mode to call mode just after the engine starts. Changing the default input while recording does it too. `BuddyDictationManager` answers the notification by recording on with a new engine; without that the recording stays empty and releasing the hotkey sends nothing.
+
 **Transient Cursor Mode**: When "Show Clicky" is off, pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing and drawing), then fades it out automatically after 1 second of inactivity, once the answer's shapes have been cleared.
 
 **Speak-And-Draw Sync Without Timestamps**: The only signal that ties drawing to speech is "this segment's audio started playing". That works with any speech provider behind the Worker, including the OpenRouter path, which returns plain MP3 with no character timestamps. The cost is one TTS request per sentence and a possible short pause between sentences.
