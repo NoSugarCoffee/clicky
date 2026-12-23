@@ -27,6 +27,7 @@ let package = Package(
                 "ExplanationProtocolPrompt.swift",
                 "ExplanationSegment.swift",
                 "OrderedSpeechQueue.swift",
+                "ScreenAnchor.swift",
             ],
             swiftSettings: appSwiftSettings
         ),
@@ -40,6 +41,7 @@ let package = Package(
                 "ExplanationProtocolPromptTests.swift",
                 "ExplanationSegmentTests.swift",
                 "OrderedSpeechQueueTests.swift",
+                "ScreenAnchorTests.swift",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5),

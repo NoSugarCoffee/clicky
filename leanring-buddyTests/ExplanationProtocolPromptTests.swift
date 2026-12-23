@@ -19,11 +19,18 @@ private let promptLines: [String] = ExplanationProtocolPrompt.companionVoiceResp
 /// reply to a request that sent two screenshots.
 private let screenCountInPromptExamples = 2
 
+/// The prompt's examples use coordinates only, so no element list is needed
+/// to decode them.
+private let anchorsInPromptExamples: [ScreenAnchor] = []
+
 private func typeName(of shape: DrawingShape) -> String {
-    switch shape {
+    switch shape.geometry {
     case .point: return "point"
     case .ring: return "ring"
     case .highlight: return "highlight"
+    case .underline: return "underline"
+    case .spotlight: return "spotlight"
+    case .badge: return "badge"
     case .arrow: return "arrow"
     case .line: return "line"
     case .polygon: return "polygon"
@@ -40,7 +47,8 @@ struct ExplanationProtocolPromptTests {
         for (exampleIndex, exampleReplyLine) in exampleReplyLines.enumerated() {
             _ = try ExplanationSegment.decode(
                 line: NumberedExplanationLine(lineNumber: exampleIndex + 1, text: exampleReplyLine),
-                screenCount: screenCountInPromptExamples
+                screenCount: screenCountInPromptExamples,
+                anchors: anchorsInPromptExamples
             )
         }
     }
@@ -51,7 +59,8 @@ struct ExplanationProtocolPromptTests {
             .map { exampleReplyLine in
                 try ExplanationSegment.decode(
                     line: NumberedExplanationLine(lineNumber: 1, text: exampleReplyLine),
-                    screenCount: screenCountInPromptExamples
+                    screenCount: screenCountInPromptExamples,
+                    anchors: anchorsInPromptExamples
                 )
             }
 
@@ -78,7 +87,8 @@ struct ExplanationProtocolPromptTests {
                     lineNumber: 1,
                     text: #"{"say":"look here.","shapes":[\#(shapeJSONText)]}"#
                 ),
-                screenCount: screenCountInPromptExamples
+                screenCount: screenCountInPromptExamples,
+                anchors: anchorsInPromptExamples
             ).shapes
         }
 

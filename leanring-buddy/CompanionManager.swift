@@ -790,7 +790,7 @@ final class CompanionManager: ObservableObject {
         // drawn over the user's next question.
         try Task.checkCancellation()
 
-        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count)
+        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count, anchors: [])
         answerProgress.decodedSegments.append(segment)
 
         elevenLabsTTSClient.enqueueSpeechSegment(text: segment.say, onPlaybackStarted: { [weak self] in
@@ -840,6 +840,7 @@ final class CompanionManager: ObservableObject {
                 visibleDrawingShapes.append(VisibleDrawingShape(
                     id: UUID(),
                     shape: overlayShape,
+                    tone: shape.tone,
                     displayFrame: targetScreenCapture.displayFrame,
                     drawOrderWithinSegment: drawOrderWithinSegment
                 ))

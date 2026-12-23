@@ -8,15 +8,59 @@ import Foundation
 import Testing
 @testable import Clicky
 
+private let commitButtonAnchor = ScreenAnchor(
+    id: "a1",
+    kind: .control(role: "AXButton"),
+    name: "Commit",
+    screenNumber: 1,
+    frameInScreenshotPixels: CGRect(x: 285, y: 4, width: 40, height: 14)
+)
+
+private let sourceControlTextAnchor = ScreenAnchor(
+    id: "a2",
+    kind: .text,
+    name: "Source Control",
+    screenNumber: 1,
+    frameInScreenshotPixels: CGRect(x: 260, y: 30, width: 90, height: 14)
+)
+
+private let branchPopUpAnchorOnSecondScreen = ScreenAnchor(
+    id: "a3",
+    kind: .control(role: "AXPopUpButton"),
+    name: "Branch",
+    screenNumber: 2,
+    frameInScreenshotPixels: CGRect(x: 100, y: 200, width: 80, height: 20)
+)
+
+private let anchorsInDecodingTests = [commitButtonAnchor, sourceControlTextAnchor, branchPopUpAnchorOnSecondScreen]
+
 private func decodeSegment(
     _ lineText: String,
     lineNumber: Int = 1,
-    screenCount: Int = 1
+    screenCount: Int = 1,
+    anchors: [ScreenAnchor] = anchorsInDecodingTests
 ) throws -> ExplanationSegment {
     try ExplanationSegment.decode(
         line: NumberedExplanationLine(lineNumber: lineNumber, text: lineText),
-        screenCount: screenCount
+        screenCount: screenCount,
+        anchors: anchors
     )
+}
+
+private func decodeSingleShape(
+    _ shapeJSON: String,
+    screenCount: Int = 2,
+    anchors: [ScreenAnchor] = anchorsInDecodingTests
+) throws -> DrawingShape? {
+    try decodeSegment(
+        #"{"say":"look here.","shapes":[\#(shapeJSON)]}"#,
+        screenCount: screenCount,
+        anchors: anchors
+    ).shapes.first
+}
+
+private func accentShape(_ geometry: DrawingShapeGeometry, screenNumber: Int?) -> DrawingShape {
+    DrawingShape(geometry: geometry, screenNumber: screenNumber, tone: .accent)
 }
 
 private func isClose(_ actualPoint: CGPoint, _ expectedPoint: CGPoint) -> Bool {
@@ -29,18 +73,29 @@ private func isClose(_ actualRect: CGRect, _ expectedRect: CGRect) -> Bool {
         && abs(actualRect.height - expectedRect.height) < 0.000001
 }
 
+private func decodingFailureReason(_ lineText: String, screenCount: Int = 2) -> String? {
+    do {
+        _ = try decodeSegment(lineText, screenCount: screenCount)
+        return nil
+    } catch let decodingError as ExplanationLineDecodingError {
+        return decodingError.reason
+    } catch {
+        return "unexpected error type: \(error)"
+    }
+}
+
 struct ExplanationSegmentDecodingTests {
 
     @Test func segmentWithSayAndShapesDecodes() throws {
         let segment = try decodeSegment(
-            #"{"say":"see that source control menu up top?","shapes":[{"type":"ring","center":[285,11],"radius":18},{"type":"label","at":[285,44],"text":"source control"}]}"#
+            #"{"say":"see that source control menu up top?","shapes":[{"type":"ring","center":[285,30],"radius":18},{"type":"label","at":[285,64],"text":"source control"}]}"#
         )
 
         #expect(segment == ExplanationSegment(
             say: "see that source control menu up top?",
             shapes: [
-                .ring(center: CGPoint(x: 285, y: 11), radius: 18, screen: nil),
-                .label(at: CGPoint(x: 285, y: 44), text: "source control", screen: nil),
+                accentShape(.ring(around: CGRect(x: 267, y: 12, width: 36, height: 36)), screenNumber: nil),
+                accentShape(.label(text: "source control", placement: .at(CGPoint(x: 285, y: 64))), screenNumber: nil),
             ]
         ))
     }
@@ -54,40 +109,100 @@ struct ExplanationSegmentDecodingTests {
     @Test(arguments: [
         (
             #"{"type":"point","at":[1100,42],"label":"color inspector"}"#,
-            DrawingShape.point(at: CGPoint(x: 1100, y: 42), label: "color inspector", screen: nil)
+            DrawingShapeGeometry.point(at: CGPoint(x: 1100, y: 42), label: "color inspector")
         ),
         (
             #"{"type":"ring","center":[285.5,11],"radius":18.25}"#,
-            DrawingShape.ring(center: CGPoint(x: 285.5, y: 11), radius: 18.25, screen: nil)
+            DrawingShapeGeometry.ring(around: CGRect(x: 267.25, y: -7.25, width: 36.5, height: 36.5))
         ),
         (
             #"{"type":"highlight","rect":[400,300,480,120]}"#,
-            DrawingShape.highlight(rect: CGRect(x: 400, y: 300, width: 480, height: 120), screen: nil)
+            DrawingShapeGeometry.highlight(rect: CGRect(x: 400, y: 300, width: 480, height: 120))
+        ),
+        (
+            #"{"type":"underline","rect":[400,300,120,18]}"#,
+            DrawingShapeGeometry.underline(rect: CGRect(x: 400, y: 300, width: 120, height: 18))
+        ),
+        (
+            #"{"type":"spotlight","rect":[400,300,480,120]}"#,
+            DrawingShapeGeometry.spotlight(rect: CGRect(x: 400, y: 300, width: 480, height: 120))
+        ),
+        (
+            #"{"type":"badge","number":2,"at":[640,400]}"#,
+            DrawingShapeGeometry.badge(number: 2, placement: .at(CGPoint(x: 640, y: 400)))
         ),
         (
             #"{"type":"arrow","from":[300,200],"to":[640,400]}"#,
-            DrawingShape.arrow(from: CGPoint(x: 300, y: 200), to: CGPoint(x: 640, y: 400), screen: nil)
+            DrawingShapeGeometry.arrow(from: CGPoint(x: 300, y: 200), to: CGPoint(x: 640, y: 400))
         ),
         (
             #"{"type":"line","points":[[100,500],[400,500]]}"#,
-            DrawingShape.line(points: [CGPoint(x: 100, y: 500), CGPoint(x: 400, y: 500)], screen: nil)
+            DrawingShapeGeometry.line(points: [CGPoint(x: 100, y: 500), CGPoint(x: 400, y: 500)])
         ),
         (
             #"{"type":"polygon","points":[[200,200],[500,220],[420,480]]}"#,
-            DrawingShape.polygon(
-                points: [CGPoint(x: 200, y: 200), CGPoint(x: 500, y: 220), CGPoint(x: 420, y: 480)],
-                screen: nil
-            )
+            DrawingShapeGeometry.polygon(points: [CGPoint(x: 200, y: 200), CGPoint(x: 500, y: 220), CGPoint(x: 420, y: 480)])
         ),
         (
             #"{"type":"label","at":[640,440],"text":"timeline"}"#,
-            DrawingShape.label(at: CGPoint(x: 640, y: 440), text: "timeline", screen: nil)
+            DrawingShapeGeometry.label(text: "timeline", placement: .at(CGPoint(x: 640, y: 440)))
         ),
     ])
-    func everyShapeTypeDecodes(shapeJSON: String, expectedShape: DrawingShape) throws {
-        let segment = try decodeSegment(#"{"say":"look here.","shapes":[\#(shapeJSON)]}"#)
+    func everyShapeTypeDecodesFromCoordinates(shapeJSON: String, expectedGeometry: DrawingShapeGeometry) throws {
+        let shape = try decodeSingleShape(shapeJSON)
 
-        #expect(segment.shapes == [expectedShape])
+        #expect(shape == accentShape(expectedGeometry, screenNumber: nil))
+    }
+
+    @Test(arguments: [
+        (
+            #"{"type":"point","target":"a1","label":"commit"}"#,
+            DrawingShapeGeometry.point(at: CGPoint(x: 305, y: 11), label: "commit")
+        ),
+        (
+            #"{"type":"ring","target":"a1"}"#,
+            DrawingShapeGeometry.ring(around: CGRect(x: 285, y: 4, width: 40, height: 14))
+        ),
+        (
+            #"{"type":"highlight","target":"a1"}"#,
+            DrawingShapeGeometry.highlight(rect: CGRect(x: 285, y: 4, width: 40, height: 14))
+        ),
+        (
+            #"{"type":"underline","target":"a2"}"#,
+            DrawingShapeGeometry.underline(rect: CGRect(x: 260, y: 30, width: 90, height: 14))
+        ),
+        (
+            #"{"type":"spotlight","target":"a2"}"#,
+            DrawingShapeGeometry.spotlight(rect: CGRect(x: 260, y: 30, width: 90, height: 14))
+        ),
+        (
+            #"{"type":"badge","number":1,"target":"a1"}"#,
+            DrawingShapeGeometry.badge(number: 1, placement: .beside(CGRect(x: 285, y: 4, width: 40, height: 14)))
+        ),
+        (
+            #"{"type":"label","target":"a2","text":"source control"}"#,
+            DrawingShapeGeometry.label(
+                text: "source control",
+                placement: .beside(CGRect(x: 260, y: 30, width: 90, height: 14))
+            )
+        ),
+    ])
+    func everyMarkingShapeDecodesFromATarget(shapeJSON: String, expectedGeometry: DrawingShapeGeometry) throws {
+        let shape = try decodeSingleShape(shapeJSON)
+
+        #expect(shape == accentShape(expectedGeometry, screenNumber: 1))
+    }
+
+    @Test func targetedShapeTakesItsScreenFromTheAnchor() throws {
+        let shape = try decodeSingleShape(#"{"type":"ring","target":"a3"}"#)
+
+        #expect(shape == accentShape(.ring(around: branchPopUpAnchorOnSecondScreen.frameInScreenshotPixels), screenNumber: 2))
+    }
+
+    @Test func targetedShapeMayRepeatTheAnchorsScreen() throws {
+        let shape = try decodeSingleShape(#"{"type":"ring","target":"a3","screen":2}"#)
+
+        #expect(shape?.screenNumber == 2)
     }
 
     @Test func shapeCarriesItsScreenNumber() throws {
@@ -96,8 +211,22 @@ struct ExplanationSegmentDecodingTests {
             screenCount: 2
         )
 
-        #expect(segment.shapes == [.ring(center: CGPoint(x: 400, y: 300), radius: 30, screen: 2)])
+        #expect(segment.shapes == [
+            accentShape(.ring(around: CGRect(x: 370, y: 270, width: 60, height: 60)), screenNumber: 2),
+        ])
         #expect(segment.shapes.first?.screenNumber == 2)
+    }
+
+    @Test(arguments: [
+        (#"{"type":"highlight","rect":[400,300,480,120]}"#, DrawingTone.accent),
+        (#"{"type":"highlight","rect":[400,300,480,120],"tone":"accent"}"#, DrawingTone.accent),
+        (#"{"type":"highlight","rect":[400,300,480,120],"tone":"context"}"#, DrawingTone.context),
+        (#"{"type":"arrow","from":"a2","to":"a1","tone":"context"}"#, DrawingTone.context),
+    ])
+    func toneDefaultsToAccent(shapeJSON: String, expectedTone: DrawingTone) throws {
+        let shape = try decodeSingleShape(shapeJSON)
+
+        #expect(shape?.tone == expectedTone)
     }
 
     @Test(arguments: [
@@ -118,8 +247,30 @@ struct ExplanationSegmentDecodingTests {
         #"{"say":"look.","shapes":[{"type":"ring","center":[285,11],"radius":0}]}"#,
         #"{"say":"look.","shapes":[{"type":"highlight","rect":[400,300,480]}]}"#,
         #"{"say":"look.","shapes":[{"type":"highlight","rect":[400,300,-480,120]}]}"#,
+        #"{"say":"look.","shapes":[{"type":"underline","rect":[400,300,0,18]}]}"#,
         #"{"say":"look.","shapes":[{"type":"ring","center":[285,11],"radius":18,"screen":0}]}"#,
         #"{"say":"look.","shapes":[{"type":"ring","center":[285,11],"radius":18,"screen":2}]}"#,
+        #"{"say":"look.","shapes":[{"type":"ring","target":"a1","center":[285,11],"radius":18}]}"#,
+        #"{"say":"look.","shapes":[{"type":"ring","target":"a1","radius":18}]}"#,
+        #"{"say":"look.","shapes":[{"type":"ring"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"point","target":"a1","at":[285,11],"label":"commit"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"point","label":"commit"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"point","target":"a1"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"highlight","target":"a1","rect":[400,300,480,120]}]}"#,
+        #"{"say":"look.","shapes":[{"type":"underline"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"spotlight"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"spotlight","target":"a1","rect":[400,300,480,120]}]}"#,
+        #"{"say":"look.","shapes":[{"type":"badge","number":1}]}"#,
+        #"{"say":"look.","shapes":[{"type":"badge","target":"a1"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"badge","number":0,"target":"a1"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"badge","number":1,"target":"a1","at":[1,2]}]}"#,
+        #"{"say":"look.","shapes":[{"type":"label","text":"commit","target":"a1","at":[1,2]}]}"#,
+        #"{"say":"look.","shapes":[{"type":"label","text":"commit"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"ring","target":1}]}"#,
+        #"{"say":"look.","shapes":[{"type":"arrow","from":5,"to":"a1"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"arrow","from":[1,2,3],"to":"a1"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"highlight","rect":[400,300,480,120],"tone":"loud"}]}"#,
+        #"{"say":"look.","shapes":[{"type":"ring","target":"a99"}]}"#,
         #"{"say":"see that source control menu"#,
         #"see that source control menu up top?"#,
         "```json",
@@ -128,6 +279,51 @@ struct ExplanationSegmentDecodingTests {
         #expect(throws: ExplanationLineDecodingError.self) {
             try decodeSegment(lineText, screenCount: 1)
         }
+    }
+
+    @Test func targetAndGeometryTogetherAreRejectedWithAClearReason() throws {
+        let reason = try #require(decodingFailureReason(
+            #"{"say":"look.","shapes":[{"type":"ring","target":"a1","center":[285,11],"radius":18}]}"#
+        ))
+
+        #expect(reason.contains("not both"))
+    }
+
+    @Test func neitherTargetNorGeometryIsRejectedWithAClearReason() throws {
+        let reason = try #require(decodingFailureReason(#"{"say":"look.","shapes":[{"type":"underline"}]}"#))
+
+        #expect(reason.contains("\"target\""))
+        #expect(reason.contains("\"rect\""))
+    }
+
+    @Test func unknownAnchorIDIsRejectedNamingTheID() throws {
+        let reason = try #require(decodingFailureReason(#"{"say":"look.","shapes":[{"type":"ring","target":"a99"}]}"#))
+
+        #expect(reason.contains("\"a99\""))
+    }
+
+    @Test func targetWithADifferentScreenIsRejected() throws {
+        let reason = try #require(decodingFailureReason(
+            #"{"say":"look.","shapes":[{"type":"ring","target":"a1","screen":2}]}"#
+        ))
+
+        #expect(reason.contains("\"a1\""))
+        #expect(reason.contains("screen 2"))
+    }
+
+    @Test func arrowBetweenAnchorsOnDifferentScreensIsRejected() throws {
+        let reason = try #require(decodingFailureReason(
+            #"{"say":"look.","shapes":[{"type":"arrow","from":"a1","to":"a3"}]}"#
+        ))
+
+        #expect(reason.contains("\"a1\""))
+        #expect(reason.contains("\"a3\""))
+    }
+
+    @Test func arrowWithAPointAndAnAnchorOnAnotherScreenThanItsScreenIsRejected() {
+        #expect(decodingFailureReason(
+            #"{"say":"look.","shapes":[{"type":"arrow","from":[10,10],"to":"a3","screen":1}]}"#
+        ) != nil)
     }
 
     @Test func shapeNamingAScreenFailsToDecodeWhenNoScreenshotWasSent() {
@@ -157,7 +353,7 @@ struct ExplanationSegmentDecodingTests {
         let segments = [
             ExplanationSegment(
                 say: "see that \"source control\" menu up top?",
-                shapes: [.ring(center: CGPoint(x: 285, y: 11), radius: 18, screen: nil)]
+                shapes: [accentShape(.ring(around: CGRect(x: 267, y: 12, width: 36, height: 36)), screenNumber: nil)]
             ),
             ExplanationSegment(say: "click it and hit commit.", shapes: []),
         ]
@@ -173,6 +369,78 @@ struct ExplanationSegmentDecodingTests {
             ExplanationSegment(say: "see that \"source control\" menu up top?", shapes: []),
             ExplanationSegment(say: "click it and hit commit.", shapes: []),
         ])
+    }
+}
+
+/// An arrow that ends on an element stops a few pixels outside the element's
+/// frame, on the straight line between the two ends.
+struct ArrowAnchorClippingTests {
+
+    private let topLeftBoxAnchor = ScreenAnchor(
+        id: "a1",
+        kind: .control(role: "AXButton"),
+        name: "Top Left",
+        screenNumber: 1,
+        frameInScreenshotPixels: CGRect(x: 0, y: 0, width: 20, height: 20)
+    )
+
+    private let lowerRightBoxAnchor = ScreenAnchor(
+        id: "a2",
+        kind: .control(role: "AXButton"),
+        name: "Lower Right",
+        screenNumber: 1,
+        frameInScreenshotPixels: CGRect(x: 100, y: 100, width: 20, height: 20)
+    )
+
+    private func decodeArrow(_ shapeJSON: String) throws -> (from: CGPoint, to: CGPoint, screenNumber: Int?) {
+        let shape = try #require(try decodeSingleShape(
+            shapeJSON,
+            screenCount: 1,
+            anchors: [topLeftBoxAnchor, lowerRightBoxAnchor]
+        ))
+        guard case .arrow(let startPoint, let endPoint) = shape.geometry else {
+            Issue.record("shape is not an arrow: \(shape)")
+            return (.zero, .zero, nil)
+        }
+        return (startPoint, endPoint, shape.screenNumber)
+    }
+
+    @Test func arrowFromASpotStopsBeforeTheTargetsNearEdge() throws {
+        let arrow = try decodeArrow(#"{"type":"arrow","from":[110,300],"to":"a2"}"#)
+
+        #expect(isClose(arrow.from, CGPoint(x: 110, y: 300)))
+        #expect(isClose(arrow.to, CGPoint(x: 110, y: 124)))
+        #expect(arrow.screenNumber == 1)
+    }
+
+    @Test func arrowFromAnAnchorStartsJustOutsideItsFarEdge() throws {
+        let arrow = try decodeArrow(#"{"type":"arrow","from":"a1","to":[300,10]}"#)
+
+        #expect(isClose(arrow.from, CGPoint(x: 24, y: 10)))
+        #expect(isClose(arrow.to, CGPoint(x: 300, y: 10)))
+    }
+
+    @Test func arrowBetweenTwoAnchorsIsClippedAtBothEnds() throws {
+        let arrow = try decodeArrow(#"{"type":"arrow","from":"a1","to":"a2"}"#)
+
+        let gapAlongEachAxis = 4 / CGFloat(2).squareRoot()
+        #expect(isClose(arrow.from, CGPoint(x: 20 + gapAlongEachAxis, y: 20 + gapAlongEachAxis)))
+        #expect(isClose(arrow.to, CGPoint(x: 100 - gapAlongEachAxis, y: 100 - gapAlongEachAxis)))
+    }
+
+    @Test func arrowRunningBackwardsIsClippedOnTheSidesFacingEachOther() throws {
+        let arrow = try decodeArrow(#"{"type":"arrow","from":"a2","to":"a1"}"#)
+
+        let gapAlongEachAxis = 4 / CGFloat(2).squareRoot()
+        #expect(isClose(arrow.from, CGPoint(x: 100 - gapAlongEachAxis, y: 100 - gapAlongEachAxis)))
+        #expect(isClose(arrow.to, CGPoint(x: 20 + gapAlongEachAxis, y: 20 + gapAlongEachAxis)))
+    }
+
+    @Test func arrowStartingInsideItsTargetPointsAtTheTargetsCenter() throws {
+        let arrow = try decodeArrow(#"{"type":"arrow","from":[104,104],"to":"a2"}"#)
+
+        #expect(isClose(arrow.from, CGPoint(x: 104, y: 104)))
+        #expect(isClose(arrow.to, CGPoint(x: 110, y: 110)))
     }
 }
 
@@ -297,6 +565,10 @@ struct ScreenshotDisplayGeometryTests {
         displayFrame: CGRect(x: 1512, y: -200, width: 1512, height: 982)
     )
 
+    /// A screenshot rect and where it lands on the laptop's overlay.
+    private let centralScreenshotRect = CGRect(x: 320, y: 207.75, width: 640, height: 415.5)
+    private let centralOverlayRect = CGRect(x: 378, y: 245.5, width: 756, height: 491)
+
     @Test(arguments: [
         (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 0)),
         (CGPoint(x: 1280, y: 0), CGPoint(x: 1512, y: 0)),
@@ -333,11 +605,9 @@ struct ScreenshotDisplayGeometryTests {
     }
 
     @Test func rectsScaleWithTheirOriginAndSize() {
-        let overlayRect = laptopGeometry.overlayRect(
-            forScreenshotPixelRect: CGRect(x: 320, y: 207.75, width: 640, height: 415.5)
-        )
+        let overlayRect = laptopGeometry.overlayRect(forScreenshotPixelRect: centralScreenshotRect)
 
-        #expect(isClose(overlayRect, CGRect(x: 378, y: 245.5, width: 756, height: 491)))
+        #expect(isClose(overlayRect, centralOverlayRect))
     }
 
     @Test func rectsReachingOutsideTheScreenshotAreCutAtItsEdges() {
@@ -365,7 +635,7 @@ struct ScreenshotDisplayGeometryTests {
 
     @Test func pointShapeIsPlacedForTheCursorInGlobalCoordinates() {
         let placedShape = secondaryDisplayGeometry.placed(
-            .point(at: CGPoint(x: 640, y: 415.5), label: "save button", screen: 2)
+            accentShape(.point(at: CGPoint(x: 640, y: 415.5), label: "save button"), screenNumber: 2)
         )
 
         guard case .cursorTarget(let globalAppKitLocation, let label) = placedShape else {
@@ -377,21 +647,10 @@ struct ScreenshotDisplayGeometryTests {
     }
 
     @Test func drawnShapesArePlacedInOverlayPoints() {
-        let placedRing = laptopGeometry.placed(.ring(center: CGPoint(x: 640, y: 415.5), radius: 100, screen: nil))
-        let placedPolygon = laptopGeometry.placed(
-            .polygon(
-                points: [CGPoint(x: 0, y: 0), CGPoint(x: 1280, y: 0), CGPoint(x: 1280, y: 831)],
-                screen: nil
-            )
-        )
-        let placedLabel = laptopGeometry.placed(.label(at: CGPoint(x: 1280, y: 831), text: "timeline", screen: nil))
-
-        guard case .overlay(.ring(let ringCenter, let ringRadius)) = placedRing else {
-            Issue.record("ring was not placed on the overlay: \(placedRing)")
-            return
-        }
-        #expect(isClose(ringCenter, CGPoint(x: 756, y: 491)))
-        #expect(abs(ringRadius - 118.125) < 0.000001)
+        let placedPolygon = laptopGeometry.placed(accentShape(
+            .polygon(points: [CGPoint(x: 0, y: 0), CGPoint(x: 1280, y: 0), CGPoint(x: 1280, y: 831)]),
+            screenNumber: nil
+        ))
 
         guard case .overlay(.polygon(let polygonPoints)) = placedPolygon else {
             Issue.record("polygon was not placed on the overlay: \(placedPolygon)")
@@ -399,9 +658,55 @@ struct ScreenshotDisplayGeometryTests {
         }
         #expect(polygonPoints.count == 3)
         #expect(isClose(polygonPoints[2], CGPoint(x: 1512, y: 982)))
+    }
 
-        guard case .overlay(.label(let labelCenter, let labelText)) = placedLabel else {
-            Issue.record("label was not placed on the overlay: \(placedLabel)")
+    @Test(arguments: ["ring", "highlight", "underline", "spotlight"])
+    func rectShapesArePlacedAsOverlayRects(shapeTypeName: String) {
+        let geometryForShapeType: [String: DrawingShapeGeometry] = [
+            "ring": .ring(around: centralScreenshotRect),
+            "highlight": .highlight(rect: centralScreenshotRect),
+            "underline": .underline(rect: centralScreenshotRect),
+            "spotlight": .spotlight(rect: centralScreenshotRect),
+        ]
+        let placedShape = laptopGeometry.placed(accentShape(geometryForShapeType[shapeTypeName]!, screenNumber: nil))
+
+        let placedOverlayRect: CGRect?
+        switch placedShape {
+        case .overlay(.ring(let rect)) where shapeTypeName == "ring",
+             .overlay(.highlight(let rect)) where shapeTypeName == "highlight",
+             .overlay(.underline(let rect)) where shapeTypeName == "underline",
+             .overlay(.spotlight(let rect)) where shapeTypeName == "spotlight":
+            placedOverlayRect = rect
+        default:
+            placedOverlayRect = nil
+        }
+        guard let placedOverlayRect else {
+            Issue.record("\(shapeTypeName) was not placed as the same shape on the overlay: \(placedShape)")
+            return
+        }
+        #expect(isClose(placedOverlayRect, centralOverlayRect))
+    }
+
+    @Test func badgeBesideAFrameIsPlacedBesideTheOverlayFrame() {
+        let placedBadge = laptopGeometry.placed(
+            accentShape(.badge(number: 3, placement: .beside(centralScreenshotRect)), screenNumber: nil)
+        )
+
+        guard case .overlay(.badge(let number, .beside(let overlayFrame))) = placedBadge else {
+            Issue.record("badge was not placed beside a frame on the overlay: \(placedBadge)")
+            return
+        }
+        #expect(number == 3)
+        #expect(isClose(overlayFrame, centralOverlayRect))
+    }
+
+    @Test func labelAtASpotIsPlacedAtTheOverlaySpot() {
+        let placedLabel = laptopGeometry.placed(
+            accentShape(.label(text: "timeline", placement: .at(CGPoint(x: 1280, y: 831))), screenNumber: nil)
+        )
+
+        guard case .overlay(.label(let labelText, .at(let labelCenter))) = placedLabel else {
+            Issue.record("label was not placed at a spot on the overlay: \(placedLabel)")
             return
         }
         #expect(isClose(labelCenter, CGPoint(x: 1512, y: 982)))
