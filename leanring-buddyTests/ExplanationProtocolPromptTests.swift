@@ -7,6 +7,7 @@
 //  cannot drift apart.
 //
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Clicky
@@ -19,9 +20,20 @@ private let promptLines: [String] = ExplanationProtocolPrompt.companionVoiceResp
 /// reply to a request that sent two screenshots.
 private let screenCountInPromptExamples = 2
 
-/// The prompt's examples use coordinates only, so no element list is needed
-/// to decode them.
-private let anchorsInPromptExamples: [ScreenAnchor] = []
+/// The prompt's examples target made-up element ids. This list stands in for
+/// the element list a real request carries, so the examples resolve the way a
+/// real reply would. a10 is on the second screen, as its example says.
+private let anchorsInPromptExamples: [ScreenAnchor] = (1...10).map { anchorNumber in
+    ScreenAnchor(
+        id: "a\(anchorNumber)",
+        kind: .control(role: "AXButton"),
+        name: "example element \(anchorNumber)",
+        screenNumber: anchorNumber == 10 ? 2 : 1,
+        frameInScreenshotPixels: CGRect(x: 100 * anchorNumber, y: 40 * anchorNumber, width: 60, height: 20)
+    )
+}
+
+private let exampleReplyLines: [String] = promptLines.filter { promptLine in promptLine.hasPrefix("{") }
 
 private func typeName(of shape: DrawingShape) -> String {
     switch shape.geometry {
@@ -41,8 +53,6 @@ private func typeName(of shape: DrawingShape) -> String {
 struct ExplanationProtocolPromptTests {
 
     @Test func everyExampleReplyLineDecodesAsAnExplanationSegment() throws {
-        let exampleReplyLines = promptLines.filter { promptLine in promptLine.hasPrefix("{") }
-
         #expect(exampleReplyLines.count >= 6)
         for (exampleIndex, exampleReplyLine) in exampleReplyLines.enumerated() {
             _ = try ExplanationSegment.decode(
@@ -93,7 +103,35 @@ struct ExplanationProtocolPromptTests {
         }
 
         #expect(Set(referencedShapes.map(typeName(of:))) == [
-            "point", "ring", "highlight", "arrow", "line", "polygon", "label",
+            "point", "ring", "highlight", "underline", "spotlight", "badge", "arrow", "line", "polygon", "label",
         ])
+    }
+
+    /// Targets are what make a mark land on the real element, so the examples
+    /// must lead with them rather than with coordinates.
+    @Test func examplesMarkListedElementsByTarget() {
+        let exampleShapeJSONTexts = exampleReplyLines.flatMap { exampleReplyLine in
+            exampleReplyLine.components(separatedBy: #"{"type""#).dropFirst()
+        }
+        let shapesWithTarget = exampleShapeJSONTexts.filter { shapeJSONText in
+            shapeJSONText.contains(#""target""#) || shapeJSONText.contains(#""from":"a"#)
+        }
+
+        #expect(shapesWithTarget.count * 2 > exampleShapeJSONTexts.count)
+    }
+
+    /// The examples show the marks chosen by intent, not only boxes and rings.
+    @Test func examplesUseMarksBeyondRingsAndBoxes() throws {
+        let exampleShapes = try exampleReplyLines.flatMap { exampleReplyLine in
+            try ExplanationSegment.decode(
+                line: NumberedExplanationLine(lineNumber: 1, text: exampleReplyLine),
+                screenCount: screenCountInPromptExamples,
+                anchors: anchorsInPromptExamples
+            ).shapes
+        }
+        let exampleShapeTypeNames = Set(exampleShapes.map(typeName(of:)))
+
+        #expect(exampleShapeTypeNames.isSuperset(of: ["underline", "badge", "arrow", "label", "point"]))
+        #expect(exampleShapes.contains { shape in shape.tone == .context })
     }
 }
