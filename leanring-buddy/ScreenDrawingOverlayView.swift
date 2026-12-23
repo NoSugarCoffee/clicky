@@ -13,18 +13,16 @@
 import SwiftUI
 
 private enum ScreenDrawingStyle {
-    static let accentStrokeWidth: CGFloat = 3
+    static let accentStrokeWidth: CGFloat = 3.5
     static let contextStrokeWidth: CGFloat = 2
-    static let contextColor = Color.white.opacity(0.75)
+    static let contextStrokeColor = Color.white.opacity(0.85)
+    static let contextTagFillColor = Color.white.opacity(0.92)
+    static let contextTagTextColor = Color.black.opacity(0.85)
     static let drawDurationSeconds: Double = 0.4
     /// Shapes of one segment start one after another so the eye can follow them.
     static let delayBetweenShapesOfOneSegmentSeconds: Double = 0.15
     static let fadeOutDurationSeconds: Double = 0.4
     static let highlightFillOpacity: Double = 0.14
-    static let highlightCornerRadius: CGFloat = 8
-    /// Keeps a ring off the outline of the frame it circles.
-    static let ringPaddingAroundFrame: CGFloat = 4
-    static let underlineGapBelowFrame: CGFloat = 3
     static let spotlightDimOpacity: Double = 0.45
     static let spotlightCutoutPadding: CGFloat = 6
     static let spotlightCutoutCornerRadius: CGFloat = 10
@@ -33,8 +31,6 @@ private enum ScreenDrawingStyle {
     static let badgeFontSize: CGFloat = 13
     /// Space between a frame and a label or badge placed beside it.
     static let tagGapBesideFrame: CGFloat = 6
-    static let arrowheadLength: CGFloat = 14
-    static let arrowheadHalfAngleRadians: CGFloat = .pi / 7
     static let labelFontSize: CGFloat = 13
     /// Keeps a label's capsule off the very edge of the screen.
     static let labelScreenEdgePadding: CGFloat = 6
@@ -42,11 +38,14 @@ private enum ScreenDrawingStyle {
     static let shadowColor = Color.black.opacity(0.45)
     static let shadowRadius: CGFloat = 3
     static let shadowVerticalOffset: CGFloat = 1
+    static let strokeEdgeColor = Color.black.opacity(0.4)
+    /// Total over both sides, so the edge shows 1 pt beyond each side of the stroke.
+    static let strokeEdgeExtraWidth: CGFloat = 2
 
     static func strokeColor(for tone: DrawingTone) -> Color {
         switch tone {
         case .accent: return DS.Colors.overlayCursorBlue
-        case .context: return contextColor
+        case .context: return contextStrokeColor
         }
     }
 
@@ -57,11 +56,18 @@ private enum ScreenDrawingStyle {
         }
     }
 
+    static func tagFillColor(for tone: DrawingTone) -> Color {
+        switch tone {
+        case .accent: return DS.Colors.overlayCursorBlue
+        case .context: return contextTagFillColor
+        }
+    }
+
     /// Context tags are light, so their text is dark to stay readable.
     static func tagTextColor(for tone: DrawingTone) -> Color {
         switch tone {
         case .accent: return .white
-        case .context: return .black
+        case .context: return contextTagTextColor
         }
     }
 }
@@ -95,37 +101,31 @@ private struct DrawnShapeView: View {
         Double(visibleDrawingShape.drawOrderWithinSegment) * ScreenDrawingStyle.delayBetweenShapesOfOneSegmentSeconds
     }
 
+    /// Seeding from the id keeps a shape's hand-drawn irregularities the same
+    /// every time SwiftUI re-renders it.
+    private var handDrawnSeed: UInt64 {
+        HandDrawnStroke.seed(from: visibleDrawingShape.id)
+    }
+
     var body: some View {
         switch visibleDrawingShape.shape {
         case .ring(let frame):
             StrokedOutlineView(
-                outline: Path(ellipseIn: frame.insetBy(
-                    dx: -ScreenDrawingStyle.ringPaddingAroundFrame,
-                    dy: -ScreenDrawingStyle.ringPaddingAroundFrame
-                )),
+                outline: Self.outline(throughEachOf: [HandDrawnStroke.ring(around: frame, seed: handDrawnSeed)]),
                 fillsInterior: false,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
             )
         case .highlight(let rect):
             StrokedOutlineView(
-                outline: Path(
-                    roundedRect: rect,
-                    cornerRadius: min(ScreenDrawingStyle.highlightCornerRadius, min(rect.width, rect.height) / 2)
-                ),
+                outline: Self.outline(throughEachOf: [HandDrawnStroke.highlight(around: rect, seed: handDrawnSeed)]),
                 fillsInterior: true,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
             )
         case .underline(let rect):
             StrokedOutlineView(
-                outline: Self.outlineThroughPoints(
-                    [
-                        CGPoint(x: rect.minX, y: rect.maxY + ScreenDrawingStyle.underlineGapBelowFrame),
-                        CGPoint(x: rect.maxX, y: rect.maxY + ScreenDrawingStyle.underlineGapBelowFrame),
-                    ],
-                    isClosed: false
-                ),
+                outline: Self.outline(throughEachOf: [HandDrawnStroke.underline(below: rect, seed: handDrawnSeed)]),
                 fillsInterior: false,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
@@ -143,12 +143,12 @@ private struct DrawnShapeView: View {
                 appearDelaySeconds: appearDelaySeconds
             ) {
                 Text("\(number)")
-                    .font(.system(size: ScreenDrawingStyle.badgeFontSize, weight: .bold))
+                    .font(.system(size: ScreenDrawingStyle.badgeFontSize, weight: .bold, design: .rounded))
                     .foregroundColor(ScreenDrawingStyle.tagTextColor(for: visibleDrawingShape.tone))
                     .frame(width: ScreenDrawingStyle.badgeDiameter, height: ScreenDrawingStyle.badgeDiameter)
                     .background(
                         Circle()
-                            .fill(ScreenDrawingStyle.strokeColor(for: visibleDrawingShape.tone))
+                            .fill(ScreenDrawingStyle.tagFillColor(for: visibleDrawingShape.tone))
                             .shadow(
                                 color: ScreenDrawingStyle.shadowColor,
                                 radius: ScreenDrawingStyle.shadowRadius,
@@ -158,22 +158,24 @@ private struct DrawnShapeView: View {
                     )
             }
         case .arrow(let startPoint, let endPoint):
+            let arrowStrokes = HandDrawnStroke.arrow(from: startPoint, to: endPoint, seed: handDrawnSeed)
             StrokedOutlineView(
-                outline: Self.arrowOutline(from: startPoint, to: endPoint),
+                // The shaft comes first so the stroke animation draws it before the head.
+                outline: Self.outline(throughEachOf: [arrowStrokes.shaft] + arrowStrokes.headStrokes),
                 fillsInterior: false,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
             )
         case .line(let points):
             StrokedOutlineView(
-                outline: Self.outlineThroughPoints(points, isClosed: false),
+                outline: Self.outline(throughEachOf: [HandDrawnStroke.line(through: points, seed: handDrawnSeed)]),
                 fillsInterior: false,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
             )
         case .polygon(let points):
             StrokedOutlineView(
-                outline: Self.outlineThroughPoints(points, isClosed: true),
+                outline: Self.outline(throughEachOf: [HandDrawnStroke.polygon(through: points, seed: handDrawnSeed)]),
                 fillsInterior: false,
                 tone: visibleDrawingShape.tone,
                 appearDelaySeconds: appearDelaySeconds
@@ -185,14 +187,14 @@ private struct DrawnShapeView: View {
                 appearDelaySeconds: appearDelaySeconds
             ) {
                 Text(text)
-                    .font(.system(size: ScreenDrawingStyle.labelFontSize, weight: .semibold))
+                    .font(.system(size: ScreenDrawingStyle.labelFontSize, weight: .semibold, design: .rounded))
                     .foregroundColor(ScreenDrawingStyle.tagTextColor(for: visibleDrawingShape.tone))
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
                         Capsule()
-                            .fill(ScreenDrawingStyle.strokeColor(for: visibleDrawingShape.tone))
+                            .fill(ScreenDrawingStyle.tagFillColor(for: visibleDrawingShape.tone))
                             .shadow(
                                 color: ScreenDrawingStyle.shadowColor,
                                 radius: ScreenDrawingStyle.shadowRadius,
@@ -204,35 +206,10 @@ private struct DrawnShapeView: View {
         }
     }
 
-    /// The shaft comes first in the path so the stroke animation draws it
-    /// before the arrowhead.
-    private static func arrowOutline(from startPoint: CGPoint, to endPoint: CGPoint) -> Path {
-        let shaftLength = hypot(endPoint.x - startPoint.x, endPoint.y - startPoint.y)
-        let shaftAngleRadians = atan2(endPoint.y - startPoint.y, endPoint.x - startPoint.x)
-        let arrowheadLength = min(ScreenDrawingStyle.arrowheadLength, shaftLength / 2)
-
-        func arrowheadBarbEnd(angleOffsetRadians: CGFloat) -> CGPoint {
-            let barbAngleRadians = shaftAngleRadians + .pi + angleOffsetRadians
-            return CGPoint(
-                x: endPoint.x + cos(barbAngleRadians) * arrowheadLength,
-                y: endPoint.y + sin(barbAngleRadians) * arrowheadLength
-            )
-        }
-
+    private static func outline(throughEachOf polylines: [[CGPoint]]) -> Path {
         var outline = Path()
-        outline.move(to: startPoint)
-        outline.addLine(to: endPoint)
-        outline.move(to: arrowheadBarbEnd(angleOffsetRadians: ScreenDrawingStyle.arrowheadHalfAngleRadians))
-        outline.addLine(to: endPoint)
-        outline.addLine(to: arrowheadBarbEnd(angleOffsetRadians: -ScreenDrawingStyle.arrowheadHalfAngleRadians))
-        return outline
-    }
-
-    private static func outlineThroughPoints(_ points: [CGPoint], isClosed: Bool) -> Path {
-        var outline = Path()
-        outline.addLines(points)
-        if isClosed {
-            outline.closeSubpath()
+        for polyline in polylines {
+            outline.addLines(polyline)
         }
         return outline
     }
@@ -254,6 +231,19 @@ private struct StrokedOutlineView: View {
                     .fill(ScreenDrawingStyle.strokeColor(for: tone).opacity(ScreenDrawingStyle.highlightFillOpacity))
                     .opacity(Double(drawnFraction))
             }
+
+            // A thin dark edge under the stroke: the soft shadow alone washes
+            // out on white, where the translucent white context stroke vanishes.
+            outline
+                .trim(from: 0, to: drawnFraction)
+                .stroke(
+                    ScreenDrawingStyle.strokeEdgeColor,
+                    style: StrokeStyle(
+                        lineWidth: ScreenDrawingStyle.strokeWidth(for: tone) + ScreenDrawingStyle.strokeEdgeExtraWidth,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
 
             outline
                 .trim(from: 0, to: drawnFraction)
