@@ -285,6 +285,17 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         self.transcriptionProvider = transcriptionProvider
         self.transcriptionProviderDisplayName = transcriptionProvider.displayName
         super.init()
+
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let audioEngineWithChangedConfiguration = notification.object as? AVAudioEngine else { return }
+                self?.resumeMicrophoneCapture(afterConfigurationChangeOf: audioEngineWithChangedConfiguration)
+            }
+        }
     }
 
     func updateContextualKeyterms(_ contextualKeyterms: [String]) {
@@ -546,6 +557,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         self.activeTranscriptionSession = activeTranscriptionSession
         print("🎙️ BuddyDictationManager: provider ready, starting audio engine")
 
+        try startCapturingMicrophoneAudioWithNewEngine()
+    }
+
+    private func startCapturingMicrophoneAudioWithNewEngine() throws {
         // An engine keeps the format of the input device it first saw. Once
         // the default input changes, say a headset connects, a tap installed
         // with that format raises an Objective-C exception, which Swift cannot
@@ -562,6 +577,32 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
         audioEngine.prepare()
         try audioEngine.start()
+    }
+
+    /// macOS stops an engine when its input device changes format while it
+    /// runs and leaves restarting to the app. An idle Bluetooth headset does
+    /// that at the start of a recording: opening its microphone moves it from
+    /// music mode to call mode a moment after the engine starts.
+    private func resumeMicrophoneCapture(afterConfigurationChangeOf audioEngineWithChangedConfiguration: AVAudioEngine) {
+        let isRecordingWithThatEngine = audioEngineWithChangedConfiguration === audioEngine
+            && activeTranscriptionSession != nil
+            && !isFinalizingTranscript
+        guard isRecordingWithThatEngine else { return }
+
+        print("🎙️ BuddyDictationManager: input device changed while recording, restarting audio engine")
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+
+        do {
+            try startCapturingMicrophoneAudioWithNewEngine()
+        } catch {
+            print("❌ BuddyDictationManager: failed to restart audio engine after an input device change: \(error)")
+            lastErrorMessage = userFacingErrorMessage(
+                from: error,
+                fallback: "couldn't keep recording after the microphone changed. try again."
+            )
+            cancelCurrentDictation(preserveDraftText: false)
+        }
     }
 
     private func handleRecognitionError(_ error: Error) {
