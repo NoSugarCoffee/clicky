@@ -100,6 +100,10 @@ final class CompanionManager: ObservableObject {
     private var dictationErrorCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
+    /// Started when the hotkey is released, so capturing the screens and
+    /// reading their elements (text recognition takes a second or more on a
+    /// busy screen) overlaps with transcribing what the user said.
+    private var screenContextCapturedAtHotkeyRelease: Task<CompanionScreenContext, Error>?
     /// Scheduled hide for transient cursor mode — cancelled if the user
     /// speaks again before the delay elapses.
     private var transientHideTask: Task<Void, Never>?
@@ -552,7 +556,14 @@ final class CompanionManager: ObservableObject {
             ClickyAnalytics.trackPushToTalkReleased()
             pendingKeyboardShortcutStartTask?.cancel()
             pendingKeyboardShortcutStartTask = nil
+            let releasedWhileRecording = buddyDictationManager.isActivelyRecordingAudio
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+            if releasedWhileRecording {
+                screenContextCapturedAtHotkeyRelease?.cancel()
+                screenContextCapturedAtHotkeyRelease = Task {
+                    try await Self.captureScreenContext()
+                }
+            }
         case .none:
             break
         }
@@ -585,6 +596,8 @@ final class CompanionManager: ObservableObject {
     /// target and shapes off the screen.
     private func stopAnswerInProgress() {
         currentResponseTask?.cancel()
+        screenContextCapturedAtHotkeyRelease?.cancel()
+        screenContextCapturedAtHotkeyRelease = nil
         elevenLabsTTSClient.stopPlayback()
         responseOverlayManager.hideOverlay()
         clearDetectedElementLocation()
@@ -669,18 +682,34 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// Captures all connected screens, so the AI has full context, and lists
+    /// the elements on them that shapes can target.
+    private static func captureScreenContext() async throws -> CompanionScreenContext {
+        let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+        try Task.checkCancellation()
+        let screenAnchors = await ScreenAnchorCollector.collectAnchors(forScreenCaptures: screenCaptures)
+        try Task.checkCancellation()
+        return CompanionScreenContext(screenCaptures: screenCaptures, screenAnchors: screenAnchors)
+    }
+
     /// Returns once the whole answer has been spoken. Throws when the reply
     /// cannot be fetched or decoded, or when a segment's speech fails.
     private func speakAndDrawAnswer(
         toTranscript transcript: String,
         answerProgress: ExplanationAnswerProgress
     ) async throws {
-        // Capture all connected screens so the AI has full context
-        let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
-
-        try Task.checkCancellation()
-
-        let screenAnchors = await ScreenAnchorCollector.collectAnchors(forScreenCaptures: screenCaptures)
+        // A question that did not come from a hotkey release has no capture
+        // waiting, so the screens are captured now.
+        let screenContextTask = screenContextCapturedAtHotkeyRelease
+        screenContextCapturedAtHotkeyRelease = nil
+        let screenContext: CompanionScreenContext
+        if let screenContextTask {
+            screenContext = try await screenContextTask.value
+        } else {
+            screenContext = try await Self.captureScreenContext()
+        }
+        let screenCaptures = screenContext.screenCaptures
+        let screenAnchors = screenContext.screenAnchors
 
         try Task.checkCancellation()
 

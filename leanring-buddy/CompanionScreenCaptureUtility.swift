@@ -38,6 +38,13 @@ nonisolated struct CompanionScreenCapture: Sendable {
     }
 }
 
+/// What Clicky saw of the screens for one question: the screenshots and the
+/// elements listed with them.
+struct CompanionScreenContext {
+    let screenCaptures: [CompanionScreenCapture]
+    let screenAnchors: [ScreenAnchor]
+}
+
 @MainActor
 enum CompanionScreenCaptureUtility {
 
