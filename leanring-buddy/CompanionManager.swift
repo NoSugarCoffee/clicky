@@ -680,12 +680,23 @@ final class CompanionManager: ObservableObject {
 
         try Task.checkCancellation()
 
+        let screenAnchors = await ScreenAnchorCollector.collectAnchors(forScreenCaptures: screenCaptures)
+
+        try Task.checkCancellation()
+
         // Build image labels with the actual screenshot pixel dimensions
         // so Claude's coordinate space matches the image it sees. We
         // scale from screenshot pixels to display points ourselves.
         let labeledImages = screenCaptures.map { capture in
             let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
-            return (data: capture.imageData, label: capture.label + dimensionInfo)
+            let labelWithDimensions = capture.label + dimensionInfo
+            guard let elementListing = ScreenAnchorRequestListing.elementListing(
+                forScreenNumber: capture.screenNumber,
+                anchors: screenAnchors
+            ) else {
+                return (data: capture.imageData, label: labelWithDimensions)
+            }
+            return (data: capture.imageData, label: labelWithDimensions + "\n" + elementListing)
         }
 
         // Pass conversation history so Claude remembers prior exchanges
@@ -704,6 +715,7 @@ final class CompanionManager: ObservableObject {
                     historyForAPI: historyForAPI,
                     transcript: transcript,
                     screenCaptures: screenCaptures,
+                    screenAnchors: screenAnchors,
                     answerProgress: answerProgress
                 )
             }
@@ -724,6 +736,7 @@ final class CompanionManager: ObservableObject {
         historyForAPI: [(userPlaceholder: String, assistantResponse: String)],
         transcript: String,
         screenCaptures: [CompanionScreenCapture],
+        screenAnchors: [ScreenAnchor],
         answerProgress: ExplanationAnswerProgress
     ) async throws {
         let streamedReply = try await claudeAPI.analyzeImageStreaming(
@@ -742,6 +755,7 @@ final class CompanionManager: ObservableObject {
                     try self.enqueueExplanationSegment(
                         decodedFrom: completedLine,
                         screenCaptures: screenCaptures,
+                        screenAnchors: screenAnchors,
                         answerProgress: answerProgress
                     )
                 }
@@ -769,6 +783,7 @@ final class CompanionManager: ObservableObject {
             try enqueueExplanationSegment(
                 decodedFrom: unterminatedFinalLine,
                 screenCaptures: screenCaptures,
+                screenAnchors: screenAnchors,
                 answerProgress: answerProgress
             )
         }
@@ -782,6 +797,7 @@ final class CompanionManager: ObservableObject {
     private func enqueueExplanationSegment(
         decodedFrom replyLine: NumberedExplanationLine,
         screenCaptures: [CompanionScreenCapture],
+        screenAnchors: [ScreenAnchor],
         answerProgress: ExplanationAnswerProgress
     ) throws {
         // Interrupting an answer cancels its task and resets the speech queue,
@@ -790,7 +806,7 @@ final class CompanionManager: ObservableObject {
         // drawn over the user's next question.
         try Task.checkCancellation()
 
-        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count, anchors: [])
+        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count, anchors: screenAnchors)
         answerProgress.decodedSegments.append(segment)
 
         elevenLabsTTSClient.enqueueSpeechSegment(text: segment.say, onPlaybackStarted: { [weak self] in

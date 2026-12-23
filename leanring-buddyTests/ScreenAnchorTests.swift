@@ -88,6 +88,86 @@ struct ScreenAnchorFrameConversionTests {
 
         #expect(isClose(screenshotFrame, CGRect(x: 320, y: 180, width: 640, height: 180)))
     }
+
+    @Test func appKitPointOnAScreenBelowThePrimaryMapsIntoThatScreensPixels() {
+        // A 1440×900-point screen below a 900-point-tall primary display,
+        // captured as a 1280×800 screenshot.
+        let screenshotPoint = ScreenAnchorFrameConversion.screenshotPixelPoint(
+            forGlobalAppKitPoint: CGPoint(x: 360, y: -900 + 675),
+            screenFrameInGlobalAppKitPoints: CGRect(x: 0, y: -900, width: 1440, height: 900),
+            screenshotSizeInPixels: CGSize(width: 1280, height: 800)
+        )
+
+        #expect(abs(screenshotPoint.x - 320) < 0.000001)
+        #expect(abs(screenshotPoint.y - 200) < 0.000001)
+    }
+}
+
+struct ScreenAnchorAccessibilitySelectionTests {
+
+    @Test func controlRolesAreListedWithOrWithoutAName() {
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXButton", subrole: nil, name: "") == "AXButton")
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXMenuBarItem", subrole: nil, name: "File") == "AXMenuBarItem")
+    }
+
+    @Test func imagesAndStaticTextAreListedOnlyWithAName() {
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXStaticText", subrole: nil, name: "") == nil)
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXImage", subrole: nil, name: "") == nil)
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXStaticText", subrole: nil, name: "Inbox") == "AXStaticText")
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXImage", subrole: nil, name: "Avatar") == "AXImage")
+    }
+
+    @Test func containersAreNotListed() {
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXGroup", subrole: nil, name: "Sidebar") == nil)
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXWindow", subrole: "AXStandardWindow", name: "Notes") == nil)
+    }
+
+    @Test func searchFieldsAndTabsAreListedUnderTheirSubrole() {
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXTextField", subrole: "AXSearchField", name: "") == "AXSearchField")
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXRadioButton", subrole: "AXTabButton", name: "General") == "AXTabButton")
+        #expect(ScreenAnchorAccessibilitySelection.listedRole(role: "AXGroup", subrole: "AXTabButton", name: "General") == nil)
+    }
+
+    @Test func nameIsTheFirstNonBlankOfTitleDescriptionAndValue() {
+        #expect(ScreenAnchorAccessibilitySelection.name(title: "Save", description: "Saves", stringValue: "x") == "Save")
+        #expect(ScreenAnchorAccessibilitySelection.name(title: "  ", description: "Back", stringValue: nil) == "Back")
+        #expect(ScreenAnchorAccessibilitySelection.name(title: nil, description: "", stringValue: " Inbox ") == "Inbox")
+        #expect(ScreenAnchorAccessibilitySelection.name(title: nil, description: nil, stringValue: nil) == "")
+    }
+
+    private let windowFrame = CGRect(x: 100, y: 100, width: 800, height: 600)
+
+    @Test func elementInsideItsWindowAndUncoveredIsVisible() {
+        #expect(ScreenAnchorAccessibilitySelection.isVisible(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 120, width: 60, height: 20),
+            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
+            framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect(x: 600, y: 400, width: 300, height: 300)]
+        ))
+    }
+
+    @Test func elementOutsideItsWindowIsNotVisible() {
+        #expect(!ScreenAnchorAccessibilitySelection.isVisible(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 800, width: 60, height: 20),
+            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
+            framesOfWindowsInFrontInGlobalTopLeftPoints: []
+        ))
+    }
+
+    @Test func elementWhoseCenterIsUnderAWindowInFrontIsNotVisible() {
+        #expect(!ScreenAnchorAccessibilitySelection.isVisible(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 120, y: 120, width: 60, height: 20),
+            ownWindowFrameInGlobalTopLeftPoints: windowFrame,
+            framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect(x: 140, y: 110, width: 300, height: 300)]
+        ))
+    }
+
+    @Test func menuBarItemNeedsNoWindow() {
+        #expect(ScreenAnchorAccessibilitySelection.isVisible(
+            elementFrameInGlobalTopLeftPoints: CGRect(x: 40, y: 0, width: 40, height: 24),
+            ownWindowFrameInGlobalTopLeftPoints: nil,
+            framesOfWindowsInFrontInGlobalTopLeftPoints: []
+        ))
+    }
 }
 
 struct ScreenAnchorListBuilderTests {

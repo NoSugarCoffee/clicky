@@ -91,6 +91,88 @@ nonisolated enum ScreenAnchorFrameConversion {
             height: visionNormalizedBoundingBox.height * screenshotSizeInPixels.height
         )
     }
+
+    /// AppKit points have their origin at the primary display's bottom-left
+    /// with y growing upward, so the vertical position is flipped against the
+    /// screen's top edge.
+    static func screenshotPixelPoint(
+        forGlobalAppKitPoint globalAppKitPoint: CGPoint,
+        screenFrameInGlobalAppKitPoints: CGRect,
+        screenshotSizeInPixels: CGSize
+    ) -> CGPoint {
+        CGPoint(
+            x: (globalAppKitPoint.x - screenFrameInGlobalAppKitPoints.minX)
+                * (screenshotSizeInPixels.width / screenFrameInGlobalAppKitPoints.width),
+            y: (screenFrameInGlobalAppKitPoints.maxY - globalAppKitPoint.y)
+                * (screenshotSizeInPixels.height / screenFrameInGlobalAppKitPoints.height)
+        )
+    }
+}
+
+// MARK: - Choosing Accessibility Elements
+
+nonisolated enum ScreenAnchorAccessibilitySelection {
+    static let listedRoles: Set<String> = [
+        "AXButton",
+        "AXMenuButton",
+        "AXPopUpButton",
+        "AXCheckBox",
+        "AXRadioButton",
+        "AXTextField",
+        "AXTextArea",
+        "AXComboBox",
+        "AXSlider",
+        "AXIncrementor",
+        "AXColorWell",
+        "AXDateField",
+        "AXTimeField",
+        "AXLink",
+        "AXDisclosureTriangle",
+        "AXMenuBarItem",
+        "AXTab",
+    ]
+    /// Images and static text are mostly decoration and labels; only a named
+    /// one gives Claude something to refer to.
+    static let rolesListedOnlyWithAName: Set<String> = ["AXImage", "AXStaticText"]
+    /// These subroles say more than their role ("AXTextField", "AXRadioButton"),
+    /// so the anchor is listed under the subrole.
+    static let subrolesListedInsteadOfTheirRole: Set<String> = ["AXSearchField", "AXTabButton"]
+
+    /// The role an element is listed under, or nil when it is not listed.
+    static func listedRole(role: String, subrole: String?, name: String) -> String? {
+        let isListed = listedRoles.contains(role) || (rolesListedOnlyWithAName.contains(role) && !name.isEmpty)
+        guard isListed else {
+            return nil
+        }
+        if let subrole, subrolesListedInsteadOfTheirRole.contains(subrole) {
+            return subrole
+        }
+        return role
+    }
+
+    /// The first of title, description and string value that is not blank.
+    static func name(title: String?, description: String?, stringValue: String?) -> String {
+        let nonBlankName = [title, description, stringValue]
+            .compactMap { possibleName in possibleName?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { trimmedName in !trimmedName.isEmpty }
+        return nonBlankName ?? ""
+    }
+
+    /// An element outside its own window is scrolled or clipped out of view,
+    /// and one whose center lies under a window in front of its own is
+    /// covered. Menu bar items have no window and pass nil for it.
+    static func isVisible(
+        elementFrameInGlobalTopLeftPoints: CGRect,
+        ownWindowFrameInGlobalTopLeftPoints: CGRect?,
+        framesOfWindowsInFrontInGlobalTopLeftPoints: [CGRect]
+    ) -> Bool {
+        if let ownWindowFrameInGlobalTopLeftPoints,
+           !elementFrameInGlobalTopLeftPoints.intersects(ownWindowFrameInGlobalTopLeftPoints) {
+            return false
+        }
+        let elementCenter = CGPoint(x: elementFrameInGlobalTopLeftPoints.midX, y: elementFrameInGlobalTopLeftPoints.midY)
+        return !framesOfWindowsInFrontInGlobalTopLeftPoints.contains { windowFrame in windowFrame.contains(elementCenter) }
+    }
 }
 
 // MARK: - Building The Anchor List
