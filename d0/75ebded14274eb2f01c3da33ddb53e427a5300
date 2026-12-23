@@ -1,0 +1,19 @@
+leanring-buddy/ExplanationProtocolPrompt.swift
+  s_486ac9b43e9dfe::t_5c55f4f91c0412 44,57,78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "d075ebded14274eb2f01c3da33ddb53e427a5300",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
