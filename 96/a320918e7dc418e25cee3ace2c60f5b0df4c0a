@@ -1,0 +1,30 @@
+leanring-buddy/CompanionManager.swift
+  s_486ac9b43e9dfe::t_86bed2ec55036b 683-686,692-699,718,739,758,786,800,809
+leanring-buddyTests/ScreenAnchorTests.swift
+  s_486ac9b43e9dfe::t_481f377e121e43 91-170
+leanring-buddy/ScreenAnchor.swift
+  s_486ac9b43e9dfe::t_bf06abd67f5696 163
+  s_486ac9b43e9dfe::t_9dde20152a5315 94-162,164-175
+leanring-buddy/CompanionScreenCaptureUtility.swift
+  s_486ac9b43e9dfe::t_03af3f855e5ce4 13-16,19-20,23-28,100,102-109,111-112,115-116,118-119,122-126,129,131-132,137-138,148,151-154,165-192
+leanring-buddy/ScreenAnchorCollector.swift
+  s_486ac9b43e9dfe::t_15a56b28d9e7fb 1-212,214-222,224-239,241-277,279-290,292,294-302,304-383,388-390,393-397,400-402,408-412,419-424,426-538
+  s_486ac9b43e9dfe::t_0eeff7751b5c23 213,223,240,278,291,293,303,384-387,391-392,398-399,403-407
+  s_486ac9b43e9dfe::t_ec71cbc6f3b9b3 413-418,425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "96a320918e7dc418e25cee3ace2c60f5b0df4c0a",
+  "prompts": {},
+  "sessions": {
+    "s_486ac9b43e9dfe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0e65e3e3-cdf4-4236-aa84-add1238e1779",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NoSugarCoffee <25247325+NoSugarCoffee@users.noreply.github.com>"
+    }
+  }
+}
