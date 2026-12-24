@@ -181,6 +181,14 @@ nonisolated enum ScreenAnchorAccessibilitySelection {
         return visibleClipInGlobalTopLeftPoints.contains(elementCenter)
     }
 
+    /// Whether windows on this layer can hide the frontmost app: normal,
+    /// floating and panel windows can. The Dock's layer and those above it
+    /// cannot count, because the Dock keeps a transparent window over the
+    /// whole screen in front of every app, and the menu bar is above it.
+    static func windowLayerCanCoverTheFrontmostApplication(windowLayer: Int, dockWindowLayer: Int) -> Bool {
+        windowLayer >= 0 && windowLayer < dockWindowLayer
+    }
+
     /// Whether a point is seen on the frontmost app rather than under another
     /// window: the topmost window containing it must be one of that app's.
     /// A point inside no listed window is not on the app either.

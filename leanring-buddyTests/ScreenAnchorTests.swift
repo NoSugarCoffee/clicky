@@ -208,6 +208,33 @@ struct ScreenAnchorAccessibilitySelectionTests {
         ))
     }
 
+    /// The Dock owns a transparent window over the whole screen, in front of
+    /// every app. Counting it as a cover hid every window element.
+    @Test func dockLayerWindowsDoNotCoverTheFrontmostApp() {
+        let dockWindowLayer = 20
+        #expect(!ScreenAnchorAccessibilitySelection.windowLayerCanCoverTheFrontmostApplication(
+            windowLayer: dockWindowLayer,
+            dockWindowLayer: dockWindowLayer
+        ))
+        #expect(!ScreenAnchorAccessibilitySelection.windowLayerCanCoverTheFrontmostApplication(
+            windowLayer: 25,
+            dockWindowLayer: dockWindowLayer
+        ))
+    }
+
+    @Test func normalFloatingAndPanelWindowsCoverTheFrontmostApp() {
+        for coveringWindowLayer in [0, 3, 8] {
+            #expect(ScreenAnchorAccessibilitySelection.windowLayerCanCoverTheFrontmostApplication(
+                windowLayer: coveringWindowLayer,
+                dockWindowLayer: 20
+            ))
+        }
+        #expect(!ScreenAnchorAccessibilitySelection.windowLayerCanCoverTheFrontmostApplication(
+            windowLayer: -1,
+            dockWindowLayer: 20
+        ))
+    }
+
     @Test func pointUnderTheAppsOwnFrontWindowIsOnTheApp() {
         // A second window of the same app covers the first; the point is on
         // the app either way, and the front window's own elements are listed.

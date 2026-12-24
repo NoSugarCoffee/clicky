@@ -391,11 +391,6 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
         )
     }
 
-    /// Normal windows, floating windows, modal panels and the Dock. The menu
-    /// bar's layer and those above it are left out: menu bar items are not
-    /// checked for overlap, and nothing else of the app sits under them.
-    private static let coveringWindowLayers = 0..<24
-
     /// Every app's on-screen windows, front to back, that can cover the
     /// frontmost app. Clicky's own overlay and panel are left out because
     /// they are left out of the screenshots too.
@@ -407,10 +402,14 @@ nonisolated enum ScreenAnchorAccessibilityWalk {
             return []
         }
         let clickyProcessIdentifier = ProcessInfo.processInfo.processIdentifier
+        let dockWindowLayer = Int(CGWindowLevelForKey(.dockWindow))
 
         return windowInfoList.compactMap { windowInfo -> ScreenAnchorOnScreenWindow? in
             guard let windowLayer = windowInfo[kCGWindowLayer as String] as? Int,
-                  coveringWindowLayers.contains(windowLayer),
+                  ScreenAnchorAccessibilitySelection.windowLayerCanCoverTheFrontmostApplication(
+                      windowLayer: windowLayer,
+                      dockWindowLayer: dockWindowLayer
+                  ),
                   let windowAlpha = windowInfo[kCGWindowAlpha as String] as? Double,
                   windowAlpha > 0,
                   let ownerProcessIdentifier = windowInfo[kCGWindowOwnerPID as String] as? Int32,
