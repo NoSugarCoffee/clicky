@@ -20,30 +20,42 @@ nonisolated struct ExplanationSegment: Equatable {
     let shapes: [DrawingShape]
 }
 
-/// One shape Claude asked for. Coordinates are pixels in the screenshot of the
-/// screen named by `screen` (1-based, matching the screenshot labels), with the
-/// origin at the top-left. A nil `screen` means the screen the cursor is on.
-nonisolated enum DrawingShape: Equatable {
-    case point(at: CGPoint, label: String, screen: Int?)
-    case ring(center: CGPoint, radius: CGFloat, screen: Int?)
-    case highlight(rect: CGRect, screen: Int?)
-    case arrow(from: CGPoint, to: CGPoint, screen: Int?)
-    case line(points: [CGPoint], screen: Int?)
-    case polygon(points: [CGPoint], screen: Int?)
-    case label(at: CGPoint, text: String, screen: Int?)
+/// One shape Claude asked for, with any element it targets already resolved
+/// into pixel geometry. Coordinates are pixels in the screenshot of the screen
+/// named by `screenNumber` (1-based, matching the screenshot labels), with the
+/// origin at the top-left. A nil `screenNumber` means the screen the cursor
+/// is on.
+nonisolated struct DrawingShape: Equatable {
+    let geometry: DrawingShapeGeometry
+    let screenNumber: Int?
+    let tone: DrawingTone
+}
 
-    var screenNumber: Int? {
-        switch self {
-        case .point(_, _, let screen),
-             .ring(_, _, let screen),
-             .highlight(_, let screen),
-             .arrow(_, _, let screen),
-             .line(_, let screen),
-             .polygon(_, let screen),
-             .label(_, _, let screen):
-            return screen
-        }
-    }
+nonisolated enum DrawingShapeGeometry: Equatable {
+    case point(at: CGPoint, label: String)
+    case ring(around: CGRect)
+    case highlight(rect: CGRect)
+    case underline(rect: CGRect)
+    case spotlight(rect: CGRect)
+    case badge(number: Int, placement: DrawingPlacement)
+    case arrow(from: CGPoint, to: CGPoint)
+    case line(points: [CGPoint])
+    case polygon(points: [CGPoint])
+    case label(text: String, placement: DrawingPlacement)
+}
+
+nonisolated enum DrawingPlacement: Equatable {
+    /// Centered on a spot.
+    case at(CGPoint)
+    /// Next to a frame; the overlay picks the side that fits.
+    case beside(CGRect)
+}
+
+/// `accent` marks the thing to act on, `context` things named only for
+/// orientation.
+nonisolated enum DrawingTone: String, Equatable {
+    case accent
+    case context
 }
 
 // MARK: - Decoding
@@ -65,54 +77,46 @@ nonisolated struct ExplanationLineDecodingError: LocalizedError, Equatable {
     }
 }
 
-nonisolated extension ExplanationSegment: Decodable {
-    private enum CodingKeys: String, CodingKey {
-        case say
-        case shapes
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        let say = try container.decode(String.self, forKey: .say)
-        guard !say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .say,
-                in: container,
-                debugDescription: "\"say\" must not be empty"
-            )
+nonisolated extension ExplanationSegment {
+    /// Decodes one line of Claude's reply and resolves the element ids its
+    /// shapes target against `anchors`, the elements listed in the request.
+    /// `screenCount` is the number of screenshots that were sent. A shape
+    /// naming a screen or an element that does not exist is rejected here
+    /// instead of failing later when it is drawn.
+    static func decode(
+        line: NumberedExplanationLine,
+        screenCount: Int,
+        anchors: [ScreenAnchor]
+    ) throws -> ExplanationSegment {
+        func lineDecodingError(reason: String) -> ExplanationLineDecodingError {
+            ExplanationLineDecodingError(lineNumber: line.lineNumber, rawLine: line.text, reason: reason)
         }
 
-        self.say = say
-        self.shapes = try container.decodeIfPresent([DrawingShape].self, forKey: .shapes) ?? []
-    }
-
-    /// Decodes one line of Claude's reply. `screenCount` is the number of
-    /// screenshots that were sent, so a shape naming a screen that does not
-    /// exist is rejected here instead of failing later when it is drawn.
-    static func decode(line: NumberedExplanationLine, screenCount: Int) throws -> ExplanationSegment {
-        let segment: ExplanationSegment
+        let segmentWireFormat: ExplanationSegmentWireFormat
         do {
-            segment = try JSONDecoder().decode(ExplanationSegment.self, from: Data(line.text.utf8))
+            segmentWireFormat = try JSONDecoder().decode(ExplanationSegmentWireFormat.self, from: Data(line.text.utf8))
         } catch let decodingError as DecodingError {
-            throw ExplanationLineDecodingError(
-                lineNumber: line.lineNumber,
-                rawLine: line.text,
-                reason: describe(decodingError)
-            )
+            throw lineDecodingError(reason: describe(decodingError))
         }
 
-        for shape in segment.shapes {
+        let shapes: [DrawingShape]
+        do {
+            shapes = try segmentWireFormat.shapes.map { shapeWireFormat in
+                try shapeWireFormat.resolved(anchors: anchors)
+            }
+        } catch let resolutionError as DrawingShapeResolutionError {
+            throw lineDecodingError(reason: resolutionError.reason)
+        }
+
+        for shape in shapes {
             if let screenNumber = shape.screenNumber, screenNumber < 1 || screenNumber > screenCount {
-                throw ExplanationLineDecodingError(
-                    lineNumber: line.lineNumber,
-                    rawLine: line.text,
+                throw lineDecodingError(
                     reason: "a shape names screen \(screenNumber), but the screens are numbered 1 to \(screenCount)"
                 )
             }
         }
 
-        return segment
+        return ExplanationSegment(say: segmentWireFormat.say, shapes: shapes)
     }
 
     /// The form an answer takes in the conversation history: the same JSON
@@ -160,15 +164,81 @@ nonisolated extension ExplanationSegment: Decodable {
     }
 }
 
-nonisolated extension DrawingShape: Decodable {
+// MARK: - Wire Format
+
+/// A reply line as Claude writes it, before element ids are looked up.
+private nonisolated struct ExplanationSegmentWireFormat: Decodable {
+    let say: String
+    let shapes: [DrawingShapeWireFormat]
+
+    private enum CodingKeys: String, CodingKey {
+        case say
+        case shapes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+
+        let say = try container.decode(String.self, forKey: .say)
+        guard !say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .say,
+                in: container,
+                debugDescription: "\"say\" must not be empty"
+            )
+        }
+
+        self.say = say
+        self.shapes = try container.decodeIfPresent([DrawingShapeWireFormat].self, forKey: .shapes) ?? []
+    }
+}
+
+/// An arrow end as Claude writes it: `[x, y]` or the id of a listed element.
+private nonisolated enum ArrowEndWireFormat: Decodable {
+    case spot(CGPoint)
+    case anchor(id: String)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let anchorID = try? container.decode(String.self) {
+            self = .anchor(id: anchorID)
+            return
+        }
+        if let coordinates = try? container.decode([CGFloat].self), coordinates.count == 2 {
+            self = .spot(CGPoint(x: coordinates[0], y: coordinates[1]))
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: container,
+            debugDescription: "an arrow end must be [x, y] or the id of a listed element"
+        )
+    }
+}
+
+private nonisolated enum DrawingShapeGeometryWireFormat {
+    case coordinates(DrawingShapeGeometry)
+    /// The geometry is built from the frame of the element `anchorID` once
+    /// that id is looked up.
+    case targeted(anchorID: String, geometryForAnchorFrame: (CGRect) -> DrawingShapeGeometry)
+    case arrow(from: ArrowEndWireFormat, to: ArrowEndWireFormat)
+}
+
+private nonisolated struct DrawingShapeWireFormat: Decodable {
+    let geometry: DrawingShapeGeometryWireFormat
+    let screenNumber: Int?
+    let tone: DrawingTone
+
     private enum CodingKeys: String, CodingKey {
         case type
         case screen
+        case tone
+        case target
         case at
         case label
         case center
         case radius
         case rect
+        case number
         case from
         case to
         case points
@@ -178,54 +248,87 @@ nonisolated extension DrawingShape: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let type = try container.decode(String.self, forKey: .type)
-        let screen = try container.decodeIfPresent(Int.self, forKey: .screen)
+        screenNumber = try container.decodeIfPresent(Int.self, forKey: .screen)
+        tone = try Self.decodeTone(in: container)
 
         switch type {
         case "point":
-            self = .point(
-                at: try Self.decodePoint(forKey: .at, in: container),
-                label: try container.decode(String.self, forKey: .label),
-                screen: screen
+            let label = try container.decode(String.self, forKey: .label)
+            geometry = try Self.decodeTargetOrCoordinates(
+                shapeType: type,
+                coordinateKeys: [.at],
+                coordinateKeysDescription: "\"at\"",
+                in: container,
+                geometryForAnchorFrame: { anchorFrame in
+                    .point(at: CGPoint(x: anchorFrame.midX, y: anchorFrame.midY), label: label)
+                },
+                geometryFromCoordinates: {
+                    .point(at: try Self.decodePoint(forKey: .at, in: container), label: label)
+                }
             )
         case "ring":
-            let radius = try container.decode(CGFloat.self, forKey: .radius)
-            guard radius > 0 else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .radius,
-                    in: container,
-                    debugDescription: "a ring's radius must be greater than zero"
-                )
-            }
-            self = .ring(center: try Self.decodePoint(forKey: .center, in: container), radius: radius, screen: screen)
+            geometry = try Self.decodeTargetOrCoordinates(
+                shapeType: type,
+                coordinateKeys: [.center, .radius],
+                coordinateKeysDescription: "\"center\" and \"radius\"",
+                in: container,
+                geometryForAnchorFrame: { anchorFrame in .ring(around: anchorFrame) },
+                geometryFromCoordinates: {
+                    let radius = try container.decode(CGFloat.self, forKey: .radius)
+                    guard radius > 0 else {
+                        throw DecodingError.dataCorruptedError(
+                            forKey: .radius,
+                            in: container,
+                            debugDescription: "a ring's radius must be greater than zero"
+                        )
+                    }
+                    let center = try Self.decodePoint(forKey: .center, in: container)
+                    return .ring(around: CGRect(
+                        x: center.x - radius,
+                        y: center.y - radius,
+                        width: radius * 2,
+                        height: radius * 2
+                    ))
+                }
+            )
         case "highlight":
-            let rectNumbers = try container.decode([CGFloat].self, forKey: .rect)
-            guard rectNumbers.count == 4, rectNumbers[2] > 0, rectNumbers[3] > 0 else {
+            geometry = try Self.decodeRectShape(shapeType: type, in: container, geometryForRect: DrawingShapeGeometry.highlight(rect:))
+        case "underline":
+            geometry = try Self.decodeRectShape(shapeType: type, in: container, geometryForRect: DrawingShapeGeometry.underline(rect:))
+        case "spotlight":
+            geometry = try Self.decodeRectShape(shapeType: type, in: container, geometryForRect: DrawingShapeGeometry.spotlight(rect:))
+        case "badge":
+            let number = try container.decode(Int.self, forKey: .number)
+            guard number >= 1 else {
                 throw DecodingError.dataCorruptedError(
-                    forKey: .rect,
+                    forKey: .number,
                     in: container,
-                    debugDescription: "a highlight's rect must be [x, y, width, height] with a positive width and height"
+                    debugDescription: "a badge's number must be 1 or more"
                 )
             }
-            self = .highlight(
-                rect: CGRect(x: rectNumbers[0], y: rectNumbers[1], width: rectNumbers[2], height: rectNumbers[3]),
-                screen: screen
+            geometry = try Self.decodeTargetOrCoordinates(
+                shapeType: type,
+                coordinateKeys: [.at],
+                coordinateKeysDescription: "\"at\"",
+                in: container,
+                geometryForAnchorFrame: { anchorFrame in .badge(number: number, placement: .beside(anchorFrame)) },
+                geometryFromCoordinates: {
+                    .badge(number: number, placement: .at(try Self.decodePoint(forKey: .at, in: container)))
+                }
             )
         case "arrow":
-            self = .arrow(
-                from: try Self.decodePoint(forKey: .from, in: container),
-                to: try Self.decodePoint(forKey: .to, in: container),
-                screen: screen
+            geometry = .arrow(
+                from: try container.decode(ArrowEndWireFormat.self, forKey: .from),
+                to: try container.decode(ArrowEndWireFormat.self, forKey: .to)
             )
         case "line":
-            self = .line(
-                points: try Self.decodePoints(forKey: .points, in: container, minimumPointCount: 2),
-                screen: screen
-            )
+            geometry = .coordinates(.line(
+                points: try Self.decodePoints(forKey: .points, in: container, minimumPointCount: 2)
+            ))
         case "polygon":
-            self = .polygon(
-                points: try Self.decodePoints(forKey: .points, in: container, minimumPointCount: 3),
-                screen: screen
-            )
+            geometry = .coordinates(.polygon(
+                points: try Self.decodePoints(forKey: .points, in: container, minimumPointCount: 3)
+            ))
         case "label":
             let text = try container.decode(String.self, forKey: .text)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -235,7 +338,16 @@ nonisolated extension DrawingShape: Decodable {
                     debugDescription: "a label's text must not be empty"
                 )
             }
-            self = .label(at: try Self.decodePoint(forKey: .at, in: container), text: text, screen: screen)
+            geometry = try Self.decodeTargetOrCoordinates(
+                shapeType: type,
+                coordinateKeys: [.at],
+                coordinateKeysDescription: "\"at\"",
+                in: container,
+                geometryForAnchorFrame: { anchorFrame in .label(text: text, placement: .beside(anchorFrame)) },
+                geometryFromCoordinates: {
+                    .label(text: text, placement: .at(try Self.decodePoint(forKey: .at, in: container)))
+                }
+            )
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -243,6 +355,82 @@ nonisolated extension DrawingShape: Decodable {
                 debugDescription: "unknown shape type \"\(type)\""
             )
         }
+    }
+
+    private static func decodeTone(in container: KeyedDecodingContainer<CodingKeys>) throws -> DrawingTone {
+        guard let toneName = try container.decodeIfPresent(String.self, forKey: .tone) else {
+            return .accent
+        }
+        guard let tone = DrawingTone(rawValue: toneName) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .tone,
+                in: container,
+                debugDescription: "\"tone\" must be \"accent\" or \"context\", got \"\(toneName)\""
+            )
+        }
+        return tone
+    }
+
+    /// A marking shape names its thing either by `target` or by its own
+    /// coordinates. Exactly one of the two must be given, because a shape
+    /// with both would leave it unclear which one Claude meant.
+    private static func decodeTargetOrCoordinates(
+        shapeType: String,
+        coordinateKeys: [CodingKeys],
+        coordinateKeysDescription: String,
+        in container: KeyedDecodingContainer<CodingKeys>,
+        geometryForAnchorFrame: @escaping (CGRect) -> DrawingShapeGeometry,
+        geometryFromCoordinates: () throws -> DrawingShapeGeometry
+    ) throws -> DrawingShapeGeometryWireFormat {
+        let hasTarget = container.contains(.target)
+        let hasCoordinates = coordinateKeys.contains { coordinateKey in container.contains(coordinateKey) }
+
+        switch (hasTarget, hasCoordinates) {
+        case (true, true):
+            throw DecodingError.dataCorrupted(DecodingError.Context(
+                codingPath: container.codingPath,
+                debugDescription: "the \(shapeType) takes either \"target\" or \(coordinateKeysDescription), not both"
+            ))
+        case (false, false):
+            throw DecodingError.dataCorrupted(DecodingError.Context(
+                codingPath: container.codingPath,
+                debugDescription: "the \(shapeType) needs \"target\" (the id of a listed element) or \(coordinateKeysDescription)"
+            ))
+        case (true, false):
+            return .targeted(
+                anchorID: try container.decode(String.self, forKey: .target),
+                geometryForAnchorFrame: geometryForAnchorFrame
+            )
+        case (false, true):
+            return .coordinates(try geometryFromCoordinates())
+        }
+    }
+
+    private static func decodeRectShape(
+        shapeType: String,
+        in container: KeyedDecodingContainer<CodingKeys>,
+        geometryForRect: @escaping (CGRect) -> DrawingShapeGeometry
+    ) throws -> DrawingShapeGeometryWireFormat {
+        try decodeTargetOrCoordinates(
+            shapeType: shapeType,
+            coordinateKeys: [.rect],
+            coordinateKeysDescription: "\"rect\"",
+            in: container,
+            geometryForAnchorFrame: geometryForRect,
+            geometryFromCoordinates: {
+                let rectNumbers = try container.decode([CGFloat].self, forKey: .rect)
+                guard rectNumbers.count == 4, rectNumbers[2] > 0, rectNumbers[3] > 0 else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .rect,
+                        in: container,
+                        debugDescription: "a \(shapeType)'s rect must be [x, y, width, height] with a positive width and height"
+                    )
+                }
+                return geometryForRect(
+                    CGRect(x: rectNumbers[0], y: rectNumbers[1], width: rectNumbers[2], height: rectNumbers[3])
+                )
+            }
+        )
     }
 
     private static func decodePoint(
@@ -275,6 +463,190 @@ nonisolated extension DrawingShape: Decodable {
             )
         }
         return coordinatePairs.map { coordinates in CGPoint(x: coordinates[0], y: coordinates[1]) }
+    }
+}
+
+// MARK: - Resolving Element Targets
+
+private nonisolated struct DrawingShapeResolutionError: Error {
+    let reason: String
+}
+
+private nonisolated extension DrawingShapeWireFormat {
+    func resolved(anchors: [ScreenAnchor]) throws -> DrawingShape {
+        switch geometry {
+        case .coordinates(let coordinateGeometry):
+            return DrawingShape(geometry: coordinateGeometry, screenNumber: screenNumber, tone: tone)
+        case .targeted(let anchorID, let geometryForAnchorFrame):
+            let targetAnchor = try Self.anchor(withID: anchorID, in: anchors)
+            return DrawingShape(
+                geometry: geometryForAnchorFrame(targetAnchor.frameInScreenshotPixels),
+                screenNumber: try screenNumber(ofShapeOnAnchors: [targetAnchor]),
+                tone: tone
+            )
+        case .arrow(let startWireFormat, let endWireFormat):
+            let resolvedStart = try Self.resolvedArrowEnd(startWireFormat, anchors: anchors)
+            let resolvedEnd = try Self.resolvedArrowEnd(endWireFormat, anchors: anchors)
+            let clippedArrow = ArrowAnchorClipping.clippedArrow(from: resolvedStart.arrowEnd, to: resolvedEnd.arrowEnd)
+            return DrawingShape(
+                geometry: .arrow(from: clippedArrow.start, to: clippedArrow.end),
+                screenNumber: try screenNumber(
+                    ofShapeOnAnchors: [resolvedStart.anchor, resolvedEnd.anchor].compactMap { anchor in anchor }
+                ),
+                tone: tone
+            )
+        }
+    }
+
+    /// A shape on elements is drawn on their screen. It may repeat that screen
+    /// in "screen" but not contradict it.
+    private func screenNumber(ofShapeOnAnchors anchorsOfShape: [ScreenAnchor]) throws -> Int? {
+        guard let firstAnchor = anchorsOfShape.first else {
+            return screenNumber
+        }
+        if let anchorOnAnotherScreen = anchorsOfShape.first(where: { anchor in anchor.screenNumber != firstAnchor.screenNumber }) {
+            throw DrawingShapeResolutionError(
+                reason: "a shape joins element \"\(firstAnchor.id)\" on screen \(firstAnchor.screenNumber) "
+                    + "and element \"\(anchorOnAnotherScreen.id)\" on screen \(anchorOnAnotherScreen.screenNumber), "
+                    + "but a shape must stay on one screen"
+            )
+        }
+        if let screenNumber, screenNumber != firstAnchor.screenNumber {
+            throw DrawingShapeResolutionError(
+                reason: "a shape targets element \"\(firstAnchor.id)\" on screen \(firstAnchor.screenNumber) "
+                    + "but names screen \(screenNumber); leave \"screen\" out when a shape targets an element"
+            )
+        }
+        return firstAnchor.screenNumber
+    }
+
+    private static func anchor(withID anchorID: String, in anchors: [ScreenAnchor]) throws -> ScreenAnchor {
+        guard let matchingAnchor = anchors.first(where: { anchor in anchor.id == anchorID }) else {
+            throw DrawingShapeResolutionError(
+                reason: "a shape targets element \"\(anchorID)\", but no element with that id was listed with the screenshots"
+            )
+        }
+        return matchingAnchor
+    }
+
+    private static func resolvedArrowEnd(
+        _ arrowEndWireFormat: ArrowEndWireFormat,
+        anchors: [ScreenAnchor]
+    ) throws -> (arrowEnd: ArrowEndOnScreen, anchor: ScreenAnchor?) {
+        switch arrowEndWireFormat {
+        case .spot(let spot):
+            return (arrowEnd: .spot(spot), anchor: nil)
+        case .anchor(let anchorID):
+            let endAnchor = try anchor(withID: anchorID, in: anchors)
+            return (arrowEnd: .anchorFrame(endAnchor.frameInScreenshotPixels), anchor: endAnchor)
+        }
+    }
+}
+
+private nonisolated enum ArrowEndOnScreen {
+    case spot(CGPoint)
+    case anchorFrame(CGRect)
+
+    /// An end on an element aims at the element's center before clipping.
+    var unclippedPoint: CGPoint {
+        switch self {
+        case .spot(let spot):
+            return spot
+        case .anchorFrame(let anchorFrame):
+            return CGPoint(x: anchorFrame.midX, y: anchorFrame.midY)
+        }
+    }
+
+    var anchorFrame: CGRect? {
+        switch self {
+        case .spot:
+            return nil
+        case .anchorFrame(let anchorFrame):
+            return anchorFrame
+        }
+    }
+}
+
+/// An arrow that ends on an element stops just outside the element's frame,
+/// so its head does not cover the element.
+private nonisolated enum ArrowAnchorClipping {
+    static let gapOutsideAnchorFrameInScreenshotPixels: CGFloat = 4
+
+    /// The arrow runs along the straight line between its unclipped ends.
+    /// Each end on an element moves to where that line crosses the element's
+    /// frame, then the gap further out. When the clipped ends would meet or
+    /// cross, which happens when one end lies inside the other's frame, the
+    /// arrow keeps its unclipped ends.
+    static func clippedArrow(
+        from startEnd: ArrowEndOnScreen,
+        to endEnd: ArrowEndOnScreen
+    ) -> (start: CGPoint, end: CGPoint) {
+        let unclippedStart = startEnd.unclippedPoint
+        let unclippedEnd = endEnd.unclippedPoint
+        let arrowLength = hypot(unclippedEnd.x - unclippedStart.x, unclippedEnd.y - unclippedStart.y)
+        guard arrowLength > 0 else {
+            return (start: unclippedStart, end: unclippedEnd)
+        }
+
+        let gapAsFractionOfArrow = gapOutsideAnchorFrameInScreenshotPixels / arrowLength
+        var startFraction: CGFloat = 0
+        var endFraction: CGFloat = 1
+        if let startAnchorFrame = startEnd.anchorFrame {
+            startFraction = fractionsOfArrowLineInside(startAnchorFrame, from: unclippedStart, to: unclippedEnd).upperBound
+                + gapAsFractionOfArrow
+        }
+        if let endAnchorFrame = endEnd.anchorFrame {
+            endFraction = fractionsOfArrowLineInside(endAnchorFrame, from: unclippedStart, to: unclippedEnd).lowerBound
+                - gapAsFractionOfArrow
+        }
+        guard startFraction < endFraction else {
+            return (start: unclippedStart, end: unclippedEnd)
+        }
+
+        func pointOnArrowLine(atFraction fraction: CGFloat) -> CGPoint {
+            CGPoint(
+                x: unclippedStart.x + (unclippedEnd.x - unclippedStart.x) * fraction,
+                y: unclippedStart.y + (unclippedEnd.y - unclippedStart.y) * fraction
+            )
+        }
+        return (start: pointOnArrowLine(atFraction: startFraction), end: pointOnArrowLine(atFraction: endFraction))
+    }
+
+    /// The fractions f for which start + f × (end − start) lies inside
+    /// `frame`, by intersecting the frame's horizontal and vertical slabs
+    /// (Liang–Barsky). The line always passes through the frame's center,
+    /// because an end on an element starts out at that center, so the range
+    /// is never empty, and a line parallel to an axis lies inside that axis's
+    /// slab.
+    private static func fractionsOfArrowLineInside(
+        _ frame: CGRect,
+        from unclippedStart: CGPoint,
+        to unclippedEnd: CGPoint
+    ) -> ClosedRange<CGFloat> {
+        func fractionsInsideSlab(startCoordinate: CGFloat, coordinateChange: CGFloat, slabMinimum: CGFloat, slabMaximum: CGFloat) -> ClosedRange<CGFloat> {
+            guard coordinateChange != 0 else {
+                return -CGFloat.infinity...CGFloat.infinity
+            }
+            let fractionAtSlabMinimum = (slabMinimum - startCoordinate) / coordinateChange
+            let fractionAtSlabMaximum = (slabMaximum - startCoordinate) / coordinateChange
+            return min(fractionAtSlabMinimum, fractionAtSlabMaximum)...max(fractionAtSlabMinimum, fractionAtSlabMaximum)
+        }
+
+        let horizontalSlabFractions = fractionsInsideSlab(
+            startCoordinate: unclippedStart.x,
+            coordinateChange: unclippedEnd.x - unclippedStart.x,
+            slabMinimum: frame.minX,
+            slabMaximum: frame.maxX
+        )
+        let verticalSlabFractions = fractionsInsideSlab(
+            startCoordinate: unclippedStart.y,
+            coordinateChange: unclippedEnd.y - unclippedStart.y,
+            slabMinimum: frame.minY,
+            slabMaximum: frame.maxY
+        )
+        let firstFractionInside = max(horizontalSlabFractions.lowerBound, verticalSlabFractions.lowerBound)
+        let lastFractionInside = min(horizontalSlabFractions.upperBound, verticalSlabFractions.upperBound)
+        return firstFractionInside...lastFractionInside
     }
 }
 
@@ -354,13 +726,17 @@ nonisolated enum ExplanationLineSplitter {
 
 /// A shape ready to draw: coordinates are points in the overlay that covers
 /// one screen, with the origin at the top-left.
+/// A placement's spot or frame is in overlay points too.
 nonisolated enum OverlayDrawingShape: Equatable {
-    case ring(center: CGPoint, radius: CGFloat)
+    case ring(around: CGRect)
     case highlight(rect: CGRect)
+    case underline(rect: CGRect)
+    case spotlight(rect: CGRect)
+    case badge(number: Int, placement: DrawingPlacement)
     case arrow(from: CGPoint, to: CGPoint)
     case line(points: [CGPoint])
     case polygon(points: [CGPoint])
-    case label(at: CGPoint, text: String)
+    case label(text: String, placement: DrawingPlacement)
 }
 
 /// Where a `DrawingShape` ends up. A `point` moves the cursor buddy, which
@@ -375,6 +751,7 @@ nonisolated enum PlacedDrawingShape: Equatable {
 nonisolated struct VisibleDrawingShape: Identifiable, Equatable {
     let id: UUID
     let shape: OverlayDrawingShape
+    let tone: DrawingTone
     /// Frame of the screen the shape belongs to, in global AppKit coordinates.
     let displayFrame: CGRect
     /// Position among the drawn shapes of its explanation segment, so shapes
@@ -436,30 +813,42 @@ nonisolated struct ScreenshotDisplayGeometry: Equatable {
     }
 
     func placed(_ drawingShape: DrawingShape) -> PlacedDrawingShape {
-        switch drawingShape {
-        case .point(let location, let label, _):
+        switch drawingShape.geometry {
+        case .point(let location, let label):
             return .cursorTarget(
                 globalAppKitLocation: globalAppKitPoint(forScreenshotPixelPoint: location),
                 label: label
             )
-        case .ring(let center, let radius, _):
-            return .overlay(.ring(
-                center: overlayPoint(forScreenshotPixelPoint: center),
-                radius: overlayLength(forScreenshotPixelLength: radius)
-            ))
-        case .highlight(let rect, _):
+        case .ring(let frame):
+            return .overlay(.ring(around: overlayRect(forScreenshotPixelRect: frame)))
+        case .highlight(let rect):
             return .overlay(.highlight(rect: overlayRect(forScreenshotPixelRect: rect)))
-        case .arrow(let startPoint, let endPoint, _):
+        case .underline(let rect):
+            return .overlay(.underline(rect: overlayRect(forScreenshotPixelRect: rect)))
+        case .spotlight(let rect):
+            return .overlay(.spotlight(rect: overlayRect(forScreenshotPixelRect: rect)))
+        case .badge(let number, let placement):
+            return .overlay(.badge(number: number, placement: overlayPlacement(forScreenshotPixelPlacement: placement)))
+        case .arrow(let startPoint, let endPoint):
             return .overlay(.arrow(
                 from: overlayPoint(forScreenshotPixelPoint: startPoint),
                 to: overlayPoint(forScreenshotPixelPoint: endPoint)
             ))
-        case .line(let points, _):
+        case .line(let points):
             return .overlay(.line(points: points.map { point in overlayPoint(forScreenshotPixelPoint: point) }))
-        case .polygon(let points, _):
+        case .polygon(let points):
             return .overlay(.polygon(points: points.map { point in overlayPoint(forScreenshotPixelPoint: point) }))
-        case .label(let location, let text, _):
-            return .overlay(.label(at: overlayPoint(forScreenshotPixelPoint: location), text: text))
+        case .label(let text, let placement):
+            return .overlay(.label(text: text, placement: overlayPlacement(forScreenshotPixelPlacement: placement)))
+        }
+    }
+
+    private func overlayPlacement(forScreenshotPixelPlacement screenshotPixelPlacement: DrawingPlacement) -> DrawingPlacement {
+        switch screenshotPixelPlacement {
+        case .at(let spot):
+            return .at(overlayPoint(forScreenshotPixelPoint: spot))
+        case .beside(let frame):
+            return .beside(overlayRect(forScreenshotPixelRect: frame))
         }
     }
 }

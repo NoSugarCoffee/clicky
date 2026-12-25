@@ -100,6 +100,10 @@ final class CompanionManager: ObservableObject {
     private var dictationErrorCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
+    /// Started when the hotkey is released, so capturing the screens and
+    /// reading their elements (text recognition takes a second or more on a
+    /// busy screen) overlaps with transcribing what the user said.
+    private var screenContextCapturedAtHotkeyRelease: Task<CompanionScreenContext, Error>?
     /// Scheduled hide for transient cursor mode — cancelled if the user
     /// speaks again before the delay elapses.
     private var transientHideTask: Task<Void, Never>?
@@ -552,7 +556,14 @@ final class CompanionManager: ObservableObject {
             ClickyAnalytics.trackPushToTalkReleased()
             pendingKeyboardShortcutStartTask?.cancel()
             pendingKeyboardShortcutStartTask = nil
+            let releasedWhileRecording = buddyDictationManager.isActivelyRecordingAudio
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+            if releasedWhileRecording {
+                screenContextCapturedAtHotkeyRelease?.cancel()
+                screenContextCapturedAtHotkeyRelease = Task {
+                    try await Self.captureScreenContext()
+                }
+            }
         case .none:
             break
         }
@@ -585,6 +596,8 @@ final class CompanionManager: ObservableObject {
     /// target and shapes off the screen.
     private func stopAnswerInProgress() {
         currentResponseTask?.cancel()
+        screenContextCapturedAtHotkeyRelease?.cancel()
+        screenContextCapturedAtHotkeyRelease = nil
         elevenLabsTTSClient.stopPlayback()
         responseOverlayManager.hideOverlay()
         clearDetectedElementLocation()
@@ -669,14 +682,41 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// Captures all connected screens, so the AI has full context, and lists
+    /// the elements on them that shapes can target.
+    private static func captureScreenContext() async throws -> CompanionScreenContext {
+        let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+        try Task.checkCancellation()
+        let screenAnchors = await ScreenAnchorCollector.collectAnchors(forScreenCaptures: screenCaptures)
+        try Task.checkCancellation()
+        return CompanionScreenContext(screenCaptures: screenCaptures, screenAnchors: screenAnchors)
+    }
+
     /// Returns once the whole answer has been spoken. Throws when the reply
     /// cannot be fetched or decoded, or when a segment's speech fails.
     private func speakAndDrawAnswer(
         toTranscript transcript: String,
         answerProgress: ExplanationAnswerProgress
     ) async throws {
-        // Capture all connected screens so the AI has full context
-        let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+        // A question that did not come from a hotkey release has no capture
+        // waiting, so the screens are captured now.
+        let screenContextTask = screenContextCapturedAtHotkeyRelease
+        screenContextCapturedAtHotkeyRelease = nil
+        let screenContext: CompanionScreenContext
+        if let screenContextTask {
+            // Awaiting another task's value does not pass this task's
+            // cancellation on to it, so an interrupted answer would leave the
+            // capture and anchor collection running.
+            screenContext = try await withTaskCancellationHandler {
+                try await screenContextTask.value
+            } onCancel: {
+                screenContextTask.cancel()
+            }
+        } else {
+            screenContext = try await Self.captureScreenContext()
+        }
+        let screenCaptures = screenContext.screenCaptures
+        let screenAnchors = screenContext.screenAnchors
 
         try Task.checkCancellation()
 
@@ -685,7 +725,14 @@ final class CompanionManager: ObservableObject {
         // scale from screenshot pixels to display points ourselves.
         let labeledImages = screenCaptures.map { capture in
             let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
-            return (data: capture.imageData, label: capture.label + dimensionInfo)
+            let labelWithDimensions = capture.label + dimensionInfo
+            guard let elementListing = ScreenAnchorRequestListing.elementListing(
+                forScreenNumber: capture.screenNumber,
+                anchors: screenAnchors
+            ) else {
+                return (data: capture.imageData, label: labelWithDimensions)
+            }
+            return (data: capture.imageData, label: labelWithDimensions + "\n" + elementListing)
         }
 
         // Pass conversation history so Claude remembers prior exchanges
@@ -704,6 +751,7 @@ final class CompanionManager: ObservableObject {
                     historyForAPI: historyForAPI,
                     transcript: transcript,
                     screenCaptures: screenCaptures,
+                    screenAnchors: screenAnchors,
                     answerProgress: answerProgress
                 )
             }
@@ -724,6 +772,7 @@ final class CompanionManager: ObservableObject {
         historyForAPI: [(userPlaceholder: String, assistantResponse: String)],
         transcript: String,
         screenCaptures: [CompanionScreenCapture],
+        screenAnchors: [ScreenAnchor],
         answerProgress: ExplanationAnswerProgress
     ) async throws {
         let streamedReply = try await claudeAPI.analyzeImageStreaming(
@@ -742,6 +791,7 @@ final class CompanionManager: ObservableObject {
                     try self.enqueueExplanationSegment(
                         decodedFrom: completedLine,
                         screenCaptures: screenCaptures,
+                        screenAnchors: screenAnchors,
                         answerProgress: answerProgress
                     )
                 }
@@ -769,6 +819,7 @@ final class CompanionManager: ObservableObject {
             try enqueueExplanationSegment(
                 decodedFrom: unterminatedFinalLine,
                 screenCaptures: screenCaptures,
+                screenAnchors: screenAnchors,
                 answerProgress: answerProgress
             )
         }
@@ -782,6 +833,7 @@ final class CompanionManager: ObservableObject {
     private func enqueueExplanationSegment(
         decodedFrom replyLine: NumberedExplanationLine,
         screenCaptures: [CompanionScreenCapture],
+        screenAnchors: [ScreenAnchor],
         answerProgress: ExplanationAnswerProgress
     ) throws {
         // Interrupting an answer cancels its task and resets the speech queue,
@@ -790,7 +842,7 @@ final class CompanionManager: ObservableObject {
         // drawn over the user's next question.
         try Task.checkCancellation()
 
-        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count)
+        let segment = try ExplanationSegment.decode(line: replyLine, screenCount: screenCaptures.count, anchors: screenAnchors)
         answerProgress.decodedSegments.append(segment)
 
         elevenLabsTTSClient.enqueueSpeechSegment(text: segment.say, onPlaybackStarted: { [weak self] in
@@ -840,6 +892,7 @@ final class CompanionManager: ObservableObject {
                 visibleDrawingShapes.append(VisibleDrawingShape(
                     id: UUID(),
                     shape: overlayShape,
+                    tone: shape.tone,
                     displayFrame: targetScreenCapture.displayFrame,
                     drawOrderWithinSegment: drawOrderWithinSegment
                 ))

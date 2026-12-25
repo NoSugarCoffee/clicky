@@ -10,11 +10,22 @@
 import AppKit
 import ScreenCaptureKit
 
-struct CompanionScreenCapture {
+/// Nonisolated and Sendable so screen anchor collection can read captures
+/// off the main thread.
+nonisolated struct CompanionScreenCapture: Sendable {
+    /// The JPEG sent to the model, downscaled from `pointResolutionImage`.
     let imageData: Data
     let label: String
+    /// 1-based, in the order the captures are sent.
+    let screenNumber: Int
     let isCursorScreen: Bool
     let displayFrame: CGRect
+    /// Global Quartz points (origin at the primary display's top-left), the
+    /// space accessibility frames are reported in.
+    let displayFrameInGlobalTopLeftPoints: CGRect
+    /// One pixel per point of the display. Text recognition runs on this
+    /// rather than on the smaller model image so small text is still legible.
+    let pointResolutionImage: CGImage
     let screenshotWidthInPixels: Int
     let screenshotHeightInPixels: Int
 
@@ -25,6 +36,13 @@ struct CompanionScreenCapture {
             displayFrame: displayFrame
         )
     }
+}
+
+/// What Clicky saw of the screens for one question: the screenshots and the
+/// elements listed with them.
+struct CompanionScreenContext {
+    let screenCaptures: [CompanionScreenCapture]
+    let screenAnchors: [ScreenAnchor]
 }
 
 @MainActor
@@ -86,30 +104,45 @@ enum CompanionScreenCaptureUtility {
 
             let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
 
+            // SCDisplay reports its width and height in points.
             let configuration = SCStreamConfiguration()
-            let maxDimension = 1280
-            let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
-            if display.width >= display.height {
-                configuration.width = maxDimension
-                configuration.height = Int(CGFloat(maxDimension) / aspectRatio)
-            } else {
-                configuration.height = maxDimension
-                configuration.width = Int(CGFloat(maxDimension) * aspectRatio)
-            }
+            configuration.width = display.width
+            configuration.height = display.height
 
-            let cgImage = try await SCScreenshotManager.captureImage(
+            let pointResolutionImage = try await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: configuration
             )
 
-            guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
+            let maxDimension = 1280
+            let modelImageWidthInPixels: Int
+            let modelImageHeightInPixels: Int
+            let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
+            if display.width >= display.height {
+                modelImageWidthInPixels = maxDimension
+                modelImageHeightInPixels = Int(CGFloat(maxDimension) / aspectRatio)
+            } else {
+                modelImageHeightInPixels = maxDimension
+                modelImageWidthInPixels = Int(CGFloat(maxDimension) * aspectRatio)
+            }
+
+            let modelImage = try downscaledImage(
+                pointResolutionImage,
+                toWidthInPixels: modelImageWidthInPixels,
+                heightInPixels: modelImageHeightInPixels,
+                screenNumber: displayIndex + 1
+            )
+
+            guard let jpegData = NSBitmapImageRep(cgImage: modelImage)
                     .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
-                continue
+                throw NSError(domain: "CompanionScreenCapture", code: -3,
+                              userInfo: [NSLocalizedDescriptionKey: "Could not encode the screenshot of screen \(displayIndex + 1) as JPEG"])
             }
 
             let screenLabel: String
             if sortedDisplays.count == 1 {
-                screenLabel = "user's screen (cursor is here)"
+                // "screen 1" matches the header of the screen's element listing.
+                screenLabel = "screen 1 of 1 — the user's screen (cursor is here)"
             } else if isCursorScreen {
                 screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — cursor is on this screen (primary focus)"
             } else {
@@ -119,10 +152,13 @@ enum CompanionScreenCaptureUtility {
             capturedScreens.append(CompanionScreenCapture(
                 imageData: jpegData,
                 label: screenLabel,
+                screenNumber: displayIndex + 1,
                 isCursorScreen: isCursorScreen,
                 displayFrame: displayFrame,
-                screenshotWidthInPixels: configuration.width,
-                screenshotHeightInPixels: configuration.height
+                displayFrameInGlobalTopLeftPoints: display.frame,
+                pointResolutionImage: pointResolutionImage,
+                screenshotWidthInPixels: modelImageWidthInPixels,
+                screenshotHeightInPixels: modelImageHeightInPixels
             ))
         }
 
@@ -132,5 +168,34 @@ enum CompanionScreenCaptureUtility {
         }
 
         return capturedScreens
+    }
+
+    private static func downscaledImage(
+        _ pointResolutionImage: CGImage,
+        toWidthInPixels widthInPixels: Int,
+        heightInPixels: Int,
+        screenNumber: Int
+    ) throws -> CGImage {
+        let colorSpace = pointResolutionImage.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let drawingContext = CGContext(
+            data: nil,
+            width: widthInPixels,
+            height: heightInPixels,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw NSError(domain: "CompanionScreenCapture", code: -4,
+                          userInfo: [NSLocalizedDescriptionKey: "Could not create a \(widthInPixels)x\(heightInPixels) drawing context to downscale the screenshot of screen \(screenNumber)"])
+        }
+        drawingContext.interpolationQuality = .high
+        drawingContext.draw(pointResolutionImage, in: CGRect(x: 0, y: 0, width: widthInPixels, height: heightInPixels))
+
+        guard let downscaledImage = drawingContext.makeImage() else {
+            throw NSError(domain: "CompanionScreenCapture", code: -5,
+                          userInfo: [NSLocalizedDescriptionKey: "Could not downscale the screenshot of screen \(screenNumber)"])
+        }
+        return downscaledImage
     }
 }

@@ -26,7 +26,9 @@ let package = Package(
                 "ClaudeStreamEvent.swift",
                 "ExplanationProtocolPrompt.swift",
                 "ExplanationSegment.swift",
+                "HandDrawnStroke.swift",
                 "OrderedSpeechQueue.swift",
+                "ScreenAnchor.swift",
             ],
             swiftSettings: appSwiftSettings
         ),
@@ -39,7 +41,9 @@ let package = Package(
                 "ClaudeStreamEventTests.swift",
                 "ExplanationProtocolPromptTests.swift",
                 "ExplanationSegmentTests.swift",
+                "HandDrawnStrokeTests.swift",
                 "OrderedSpeechQueueTests.swift",
+                "ScreenAnchorTests.swift",
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
